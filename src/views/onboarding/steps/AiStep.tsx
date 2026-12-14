@@ -1,6 +1,6 @@
 /**
- * IA de code (V2-Onboarding-AI.dc.html) : détection des trois CLI, compte connecté, session de
- * test, choix de l'IA par défaut. Au moins une IA installée est requise pour continuer.
+ * IA de code (V2-Onboarding-AI.dc.html) : détection des six CLI (grille de 3 × 2), compte
+ * connecté, session de test, choix de l'IA par défaut. Aucune IA n'est requise pour continuer.
  */
 import type { ReactNode } from "react";
 import type { AiId } from "@/lib/types";
@@ -62,8 +62,8 @@ export function AiStep({ onNext, onBack }: StepProps) {
   const installed = aiOrder.filter((ai) => byAi(ai).status !== "missing");
   const ready = aiOrder.filter((ai) => byAi(ai).status === "ready");
   const current = settings.data?.defaultAi ?? null;
-  const defaultAi =
-    current && installed.includes(current) ? current : (ready[0] ?? installed[0] ?? null);
+  // Aucune IA n'est obligatoire : par défaut, la première connectée ; sinon celle choisie.
+  const defaultAi = current && installed.includes(current) ? current : (ready[0] ?? null);
 
   const setDefault = (ai: AiId) => save.mutate({ defaultAi: ai });
   const next = () => {
@@ -108,15 +108,22 @@ export function AiStep({ onNext, onBack }: StepProps) {
         ))}
       </div>
 
+      {ready.length === 0 && (
+        <Callout tone="warning" icon="info" className="mt-6 max-w-[760px]">
+          Aucune IA connectée : Cadence fonctionne sans. Vous en connecterez une quand vous voudrez,
+          dans Réglages › IA de code ; le chat et les boutons d'IA vous y conduiront.
+        </Callout>
+      )}
+
       <OnboardingActions className="mt-6" onBack={onBack}>
         <Button
           variant="primary"
           size="lg"
           iconRight="arrowRight"
-          disabled={installed.length === 0 || save.isPending}
+          disabled={save.isPending}
           onClick={next}
         >
-          Continuer
+          {ready.length === 0 ? "Continuer sans IA" : "Continuer"}
         </Button>
         <Button
           variant="ghost"
@@ -127,9 +134,6 @@ export function AiStep({ onNext, onBack }: StepProps) {
           {recheck.isPending && <Spinner />}
           Relancer la détection
         </Button>
-        {installed.length === 0 && (
-          <span className="text-body-sm text-tx3">Installez au moins une IA pour continuer.</span>
-        )}
       </OnboardingActions>
     </>,
   );

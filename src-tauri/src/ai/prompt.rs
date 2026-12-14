@@ -1,6 +1,7 @@
 //! Prompt d'une action de plugin (plan § 3.5) : le même pour toutes les IA, seule l'invocation
 //! du skill change (§ 4) — commande `/cadence:<plugin>-<skill>` pour Claude Code, mention
-//! `$<plugin>-<skill>` pour Codex, outil `skill` pour OpenCode.
+//! `$<plugin>-<skill>` pour Codex, outil `skill` pour OpenCode, et pour les CLI pilotées par ACP
+//! (sans mécanisme de skill) lecture du `SKILL.md` copié dans le dossier de travail.
 
 use serde_json::Value;
 
@@ -16,6 +17,10 @@ pub fn action_prompt(ai: AiId, plugin: &str, skill: &str, label: &str, context: 
         AiId::ClaudeCode => format!("/cadence:{name}"),
         AiId::Codex => format!("${name} — suis le skill `{name}` pour cette tâche."),
         AiId::Opencode => format!("Charge le skill `{name}` avec l'outil `skill`, puis suis-le pour cette tâche."),
+        AiId::Antigravity | AiId::Copilot | AiId::Grok => format!(
+            "Lis le skill `{name}` (fichier `{}/{name}/SKILL.md` de ton dossier de travail, avec les fichiers qu'il cite), puis suis-le pour cette tâche.",
+            super::staging::WORKDIR_SKILLS
+        ),
     }];
     lines.push(format!("Action : {label}"));
     if let Some(context) = context.filter(|c| !c.is_null()) {
@@ -60,6 +65,9 @@ mod tests {
         assert!(codex.starts_with("$documents-qcm"));
         assert!(codex.ends_with(BACKGROUND_LINE));
         assert!(action_prompt(AiId::Opencode, "a", "b", "C", None, false).contains("outil `skill`"));
+        for ai in [AiId::Antigravity, AiId::Copilot, AiId::Grok] {
+            assert!(action_prompt(ai, "a", "b", "C", None, false).starts_with("Lis le skill `a-b` (fichier `.cadence/skills/a-b/SKILL.md`"));
+        }
         assert_eq!(action_title("Préparer l'issue", Some(&context)), "Préparer l'issue · #142");
         assert_eq!(action_title("Flashcards", None), "Flashcards");
     }

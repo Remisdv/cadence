@@ -1,4 +1,4 @@
-import type { IssueFilter, PrFilter, SyncResource, ToolId } from "@/lib/types";
+import type { AiId, IssueFilter, PrFilter, SyncResource, ToolId } from "@/lib/types";
 
 /**
  * Clés de cache TanStack Query, regroupées par ressource. La première clé de chaque groupe
@@ -25,6 +25,8 @@ export const keys = {
   chatSession: (id: string) => ["chat", "session", id] as const,
   /** Textes en cours de diffusion d'une conversation (deltas), par message. */
   chatDrafts: (id: string) => ["chat", "drafts", id] as const,
+  /** Modèles proposés pour une IA (sélecteur du composeur). */
+  chatModels: (ai: AiId) => ["chat", "models", ai] as const,
 
   auth: ["auth"] as const,
   project: ["project"] as const,

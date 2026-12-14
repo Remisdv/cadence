@@ -29,4 +29,9 @@ plugin?: string,
  * Dépôts suivis (`owner/name`) d'une nouvelle conversation, ouverts à l'IA dès le premier
  * tour ; ignoré pour une conversation existante (`chat_set_repos`).
  */
-repos?: Array<string>, };
+repos?: Array<string>, 
+/**
+ * Modèle de ce message et des suivants : absent = celui de la conversation, chaîne vide
+ * = « Par défaut » de la CLI, sinon la valeur passée à la CLI (`ai::models`).
+ */
+model?: string, };

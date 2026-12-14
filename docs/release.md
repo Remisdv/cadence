@@ -3,14 +3,14 @@
 Deux workflows GitHub Actions :
 
 - **`ci.yml`** — sur chaque push vers `main` et chaque pull request : `pnpm typecheck`,
-  `pnpm test`, `pnpm build` ; `cargo clippy --all-targets -- -D warnings` et `cargo test` sur
-  Linux seulement (minutes GitHub) ; vérifie que les types TS générés (`src/lib/bindings`) sont à jour.
+  `pnpm test`, `pnpm build`, `cargo clippy --all-targets -- -D warnings` et `cargo test`, sous
+  Linux seulement : aucun build Windows ne passe par GitHub Actions, Windows se construit et se
+  teste en local ; vérifie que les types TS générés (`src/lib/bindings`) sont à jour.
   Aucun secret.
 - **`release.yml`** — **lancé à la main** (Actions › Release › Run workflow, en choisissant le
   tag `vX.Y.Z` dans « Use workflow from ») pour économiser les minutes : vérifie les versions et les clés, crée un **brouillon**
-  de release, construit Windows x64 et Linux x64 — plus macOS (binaire universel Apple Silicon +
-  Intel) si l'option « macos » est cochée au lancement —
-  avec `tauri-apps/tauri-action`, signe, notarise, et dépose dans le brouillon les installeurs,
+  de release, construit Windows x64 avec `tauri-apps/tauri-action`, signe, et dépose dans le
+  brouillon les installeurs,
   leurs signatures de mise à jour et `latest.json`. **Rien n'est publié automatiquement.**
 
 ## Mise en place (une fois)
@@ -44,20 +44,14 @@ Si les releases sont publiées ailleurs, adaptez l'URL (et le lien `homepage` du
 
 ### 3. Secrets et variables du dépôt
 
-À créer dans Settings › Secrets and variables › Actions. Les signatures macOS et Windows sont
-facultatives pour un essai (le workflow avertit et construit des binaires non signés), mais
+À créer dans Settings › Secrets and variables › Actions. La signature Windows est facultative
+pour un essai (le workflow avertit et construit des binaires non signés), mais
 **indispensables** pour une release publique.
 
 | Nom | Type | Rôle |
 | --- | --- | --- |
 | `TAURI_SIGNING_PRIVATE_KEY` | secret | clé privée de l'updater (obligatoire) |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | secret | son mot de passe |
-| `APPLE_CERTIFICATE` | secret | certificat **Developer ID Application** exporté en `.p12`, encodé en base64 |
-| `APPLE_CERTIFICATE_PASSWORD` | secret | mot de passe du `.p12` |
-| `APPLE_SIGNING_IDENTITY` | secret | identité, ex. `Developer ID Application: Rémi Lhuillier (ABCDE12345)` |
-| `APPLE_ID` | secret | identifiant Apple du compte développeur (notarisation) |
-| `APPLE_PASSWORD` | secret | **mot de passe d'app** créé sur appleid.apple.com (pas le mot de passe du compte) |
-| `APPLE_TEAM_ID` | secret | Team ID du compte développeur (10 caractères) |
 | `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TENANT_ID` | secrets | Windows, voie **Azure Trusted Signing** : principal de service autorisé sur le profil de certificat |
 | `AZURE_TRUSTED_SIGNING_ENDPOINT` | variable | ex. `https://weu.codesigning.azure.net` |
 | `AZURE_TRUSTED_SIGNING_ACCOUNT` | variable | nom du compte Trusted Signing |
@@ -70,7 +64,6 @@ facultatives pour un essai (le workflow avertit et construit des binaires non si
 Encodage base64 d'un certificat :
 
 ```bash
-base64 -i certificat.p12 | pbcopy                       # macOS
 [Convert]::ToBase64String([IO.File]::ReadAllBytes("certificat.pfx")) | Set-Clipboard   # PowerShell
 ```
 
@@ -78,12 +71,6 @@ base64 -i certificat.p12 | pbcopy                       # macOS
 `trusted-signing-cli` et règle `bundle.windows.signCommand`) ; sinon le `.pfx` est importé dans le
 magasin de l'utilisateur et désigné par son empreinte (`certificateThumbprint`, SHA-256,
 horodatage DigiCert). La configuration générée est passée à `tauri build --config`.
-
-**macOS** : Tauri importe le certificat dans un trousseau temporaire, signe avec le *hardened
-runtime*, envoie l'app au service de notarisation d'Apple (`notarytool`) puis agrafe le ticket.
-Comptez quelques minutes de plus. Une clé d'API App Store Connect (`APPLE_API_ISSUER`,
-`APPLE_API_KEY`, `APPLE_API_KEY_PATH`) peut remplacer Apple ID et mot de passe d'app ; il faut
-alors adapter l'étape « Signature et notarisation (macOS) » du workflow.
 
 ## Publier une version
 
@@ -99,15 +86,11 @@ alors adapter l'étape « Signature et notarisation (macOS) » du workflow.
    ```
    Une version avec un suffixe (`v1.1.0-beta.1`) crée une pré-release.
 4. Suivre le workflow **Release** dans l'onglet Actions : `Vérifications avant build`, `Brouillon
-   de release`, puis les trois builds en parallèle.
+   de release`, puis le build Windows.
 5. **Vérifier le brouillon** sur la page des releases :
-   - installeurs : `.dmg` et `.app.tar.gz` (macOS), `-setup.exe` et `.msi` (Windows),
-     `.AppImage`, `.deb`, `.rpm` (Linux), chacun avec son `.sig` pour l'updater ;
-   - `latest.json` qui liste `darwin-aarch64`, `darwin-x86_64`, `windows-x86_64` et
-     `linux-x86_64` ;
-   - signatures : `spctl -a -vv /Applications/Cadence.app` et
-     `xcrun stapler validate /Applications/Cadence.app` (macOS),
-     `Get-AuthenticodeSignature .\Cadence_1.0.0_x64-setup.exe` (Windows).
+   - installeurs `-setup.exe` et `.msi`, chacun avec son `.sig` pour l'updater ;
+   - `latest.json` qui liste `windows-x86_64` ;
+   - signature : `Get-AuthenticodeSignature .\Cadence_1.0.0_x64-setup.exe`.
 6. Rédiger les notes (les notes générées par GitHub servent de base ; ce texte est affiché
    dans Réglages › À propos), puis **publier** la release.
 

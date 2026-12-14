@@ -88,6 +88,11 @@ impl Tail {
         tail_push(&self.0, line);
     }
 
+    /// Dernières lignes, jointes par « ⏎ » (vide si rien n'a été écrit).
+    pub fn text(&self) -> String {
+        self.0.lock().unwrap().iter().cloned().collect::<Vec<_>>().join(" ⏎ ")
+    }
+
     /// « <cli> s'est arrêté pendant le tour : <dernières lignes> ».
     pub fn crash_message(&self, cli: &str) -> String {
         let tail = self.0.lock().unwrap();

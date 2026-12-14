@@ -39,12 +39,15 @@ pub struct ActionRunResult {
     pub ai: AiId,
 }
 
+/// Aucune IA choisie : comment en connecter une (Cadence s'utilise sans IA).
+pub const NO_AI: &str = "Aucune IA de code connectée : installez et connectez-en une (Claude Code, Codex CLI, OpenCode, Antigravity CLI, GitHub Copilot CLI ou Grok Build) dans Réglages › IA de code, puis choisissez-la par défaut.";
+
 /// IA d'une action : choix du clic > IA réglée pour l'action > IA par défaut.
 pub fn choose_ai(settings: &AppSettings, plugin: &str, action: &str, explicit: Option<AiId>) -> AppResult<AiId> {
     explicit
         .or_else(|| settings.action_ai.get(&format!("{plugin}/{action}")).copied())
         .or(settings.default_ai)
-        .ok_or_else(|| AppError::Validation("Aucune IA par défaut : choisissez-en une dans Réglages › IA de code.".into()))
+        .ok_or_else(|| AppError::Validation(NO_AI.into()))
 }
 
 /// Le contexte fourni correspond-il à celui que l'action attend ?

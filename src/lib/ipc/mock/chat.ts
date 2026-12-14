@@ -4,11 +4,15 @@
  * Auto) ; « question » : deux questions à choix (dans tous les modes) ; « commandes » :
  * plusieurs commandes (dont une très longue), une lecture et deux fichiers modifiés ;
  * « long » : réponse lente, interruptible ; « erreur » : tour en échec (connexion expirée).
+ * Modèles : listes fixes par IA (`mockModels`) ; le modèle choisi est annoncé au tour qui suit
+ * le changement (`session-started`), comme le back.
  */
 import type {
   AiEvent,
   AiQuestion,
   AiId,
+  AiModel,
+  AiModels,
   ApprovalDecision,
   ChatEventPayload,
   ChatPermissions,
@@ -32,6 +36,7 @@ function session(id: string, title: string, minutesAgo: number, origin = "user")
     title,
     ai: "claude-code",
     model: "claude-opus-5",
+    chosenModel: null,
     origin,
     mode: "chat",
     permissions: "ask",
@@ -369,6 +374,7 @@ export async function simulateTurn(chats: Chats, id: string, text: string) {
     );
   };
   setState(chats, id, "running");
+  announceModel(chats, id);
   await sleep(400);
 
   if (text.includes("erreur")) {
@@ -595,6 +601,88 @@ export function requestInterrupt(id: string) {
   interrupts.add(id);
 }
 
+const model = (
+  id: string,
+  label: string,
+  description: string | null,
+  isDefault = false,
+): AiModel => ({
+  id,
+  label,
+  description,
+  isDefault,
+});
+
+/** `chat_models` simulé : ce que chaque CLI listerait (« Par défaut » est ajouté par le composeur). */
+export function mockModels(ai: AiId): AiModels {
+  const models: Record<AiId, AiModel[]> = {
+    "claude-code": [
+      model("opus[1m]", "Opus (1M context)", "Opus 5 · le plus capable au quotidien", true),
+      model("claude-fable-5-2[1m]", "Fable", "Fable 5.2 · tâches les plus longues"),
+      model("sonnet", "Sonnet", "Sonnet 5 · efficace pour les tâches courantes"),
+      model("haiku", "Haiku", "Haiku 4.5 · le plus rapide"),
+    ],
+    codex: [
+      model("gpt-5.2-codex", "GPT-5.2 Codex", "Optimisé pour le code", true),
+      model("gpt-5.2", "GPT-5.2", "Usage général"),
+      model("gpt-5.1-codex-mini", "GPT-5.1 Codex Mini", "Rapide et économique"),
+    ],
+    opencode: [
+      model("anthropic/claude-sonnet-5", "claude-sonnet-5", "anthropic"),
+      model("openai/gpt-5.2", "gpt-5.2", "openai"),
+      model("openrouter/qwen/qwen3-coder", "qwen/qwen3-coder", "openrouter"),
+    ],
+    antigravity: [
+      model("gemini-3-pro", "Gemini 3 Pro", "Le plus capable", true),
+      model("gemini-3-flash", "Gemini 3 Flash", "Rapide"),
+    ],
+    copilot: [
+      model("claude-sonnet-5", "Claude Sonnet 5", null, true),
+      model("gpt-5.2", "GPT-5.2", null),
+      model("gemini-3-pro", "Gemini 3 Pro", null),
+    ],
+    grok: [
+      model("grok-code-2", "Grok Code 2", "Optimisé pour le code", true),
+      model("grok-5", "Grok 5", null),
+    ],
+  };
+  return { ai, models: models[ai], discovered: true, note: null };
+}
+
+/** Modèle que la CLI simulée annonce : le choix résolu, sinon celui par défaut de l'IA. */
+function announcedModel(ai: AiId, chosen: string | null): string | null {
+  if (ai === "claude-code") {
+    const alias = (chosen ?? "opus").replace(/\[1m\]$/, "");
+    const full: Record<string, string> = {
+      opus: "claude-opus-5",
+      sonnet: "claude-sonnet-5",
+      haiku: "claude-haiku-4-5-20251001",
+      "claude-fable-5-2": "claude-fable-5-2",
+    };
+    return full[alias] ?? alias;
+  }
+  if (ai === "codex") return chosen ?? "gpt-5.2-codex";
+  return chosen;
+}
+
+/** Modèle choisi au message (`ChatSendInput.model`) : absent = inchangé, vide = « Par défaut ». */
+export function chooseMockModel(chats: Chats, id: string, chosen: string | undefined) {
+  const chat = chats.get(id);
+  if (!chat || chosen === undefined) return;
+  const value = chosen.trim() && chosen.trim() !== "default" ? chosen.trim() : null;
+  chat.session = { ...chat.session, chosenModel: value };
+}
+
+/** Début de tour : la CLI annonce son modèle, enregistré quand il change (comme le back). */
+function announceModel(chats: Chats, id: string) {
+  const chat = chats.get(id);
+  if (!chat) return;
+  const used = announcedModel(chat.session.ai, chat.session.chosenModel);
+  if (used === chat.session.model) return;
+  chat.session = { ...chat.session, model: used };
+  record(chats, id, { type: "session-started", nativeId: `mock-${id}`, model: used });
+}
+
 export function newChat(
   chats: Chats,
   text: string,
@@ -615,7 +703,7 @@ export function newChat(
   );
   row.ai = ai;
   row.permissions = permissions;
-  row.model = ai === "claude-code" ? row.model : null;
+  row.model = null;
   chats.set(row.id, { session: row, events: [], worktrees: [] });
   return row;
 }

@@ -401,6 +401,27 @@ export function useSendChat() {
   });
 }
 
+/**
+ * Modèles proposés pour une IA, découverts auprès de sa CLI (un nouveau modèle apparaît seul) ;
+ * liste de repli avec une note si l'outil ne répond pas. `null` : rien à lire.
+ */
+export const useChatModels = (ai: AiId | null) =>
+  useQuery({
+    queryKey: keys.chatModels(ai ?? "claude-code"),
+    queryFn: () => call("chat_models", { ai: ai! }),
+    enabled: ai !== null,
+    staleTime: 60 * 60 * 1000,
+  });
+
+/** « Actualiser la liste » du sélecteur de modèle : relit les modèles auprès de la CLI. */
+export function useRefreshChatModels() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (ai: AiId) => call("chat_models", { ai, refresh: true }),
+    onSuccess: (models) => qc.setQueryData(keys.chatModels(models.ai), models),
+  });
+}
+
 export function useInterruptChat() {
   return useMutation({ mutationFn: (session: string) => call("chat_interrupt", { session }) });
 }

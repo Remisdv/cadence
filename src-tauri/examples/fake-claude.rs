@@ -14,13 +14,16 @@
 //! - « plante » : écrit sur stderr et quitte (code 1) ;
 //! - « dossiers » : répond la liste des `--add-dir` reçus (« dossiers : a | b ») ;
 //! - « mode » : répond le `--permission-mode` reçu (« mode [reprise] : acceptEdits ») ;
+//! - « modèle » : répond le `--model` reçu (« modèle [reprise] : sonnet », « défaut » sans) ;
 //! - « lis <chemin> » : demande `can_use_tool` (Read) et répond « lu : autorisé [dossiers
 //!   ajoutés] » ou « lu : refusé » ;
 //! - « outil <nom> <arguments JSON> » : outil MCP ; « outil : pré-autorisé » s'il est couvert
 //!   par `--allowedTools` (serveur `mcp__cadence` ou nom exact), sinon demande `can_use_tool`
 //!   et répond « outil : autorisé » ou « outil : refusé ».
 //!
-//! L'id de session vaut l'argument de `--resume` s'il y en a un, sinon `fake-1`.
+//! L'id de session vaut l'argument de `--resume` s'il y en a un, sinon `fake-1` ; le modèle
+//! annoncé vaut `claude-<--model>`, sinon `fake-model`. `control_request initialize` répond
+//! une liste de modèles (`default`, `opus`, `sonnet`).
 
 use std::{
     io::{BufRead, Write},
@@ -39,11 +42,12 @@ fn emit(value: Value) {
 struct Session {
     id: String,
     turn: u32,
+    model: String,
 }
 
 impl Session {
     fn init(&self) {
-        emit(json!({ "type": "system", "subtype": "init", "session_id": self.id, "model": "fake-model", "cwd": std::env::current_dir().unwrap() }));
+        emit(json!({ "type": "system", "subtype": "init", "session_id": self.id, "model": self.model, "cwd": std::env::current_dir().unwrap() }));
     }
 
     fn message_id(&self) -> String {
@@ -88,7 +92,9 @@ fn main() {
         .map(|list| list.split([',', ' ']).filter(|t| !t.is_empty()).map(str::to_string).collect())
         .unwrap_or_default();
     let id = resume.unwrap_or_else(|| "fake-1".into());
-    let mut session = Session { id, turn: 0 };
+    let chosen = args.iter().position(|a| a == "--model").and_then(|i| args.get(i + 1)).cloned();
+    let model = chosen.as_ref().map(|m| format!("claude-{m}")).unwrap_or_else(|| "fake-model".into());
+    let mut session = Session { id, turn: 0, model };
 
     let (tx, rx) = mpsc::channel::<Value>();
     std::thread::spawn(move || {
@@ -104,6 +110,15 @@ fn main() {
 
     while let Ok(message) = rx.recv() {
         match message["type"].as_str() {
+            Some("control_request") if message["request"]["subtype"] == "initialize" => {
+                emit(json!({ "type": "control_response", "response": { "subtype": "success", "request_id": message["request_id"], "response": {
+                    "commands": [],
+                    "models": [
+                        { "value": "default", "resolvedModel": "claude-opus", "displayName": "Default (recommended)" },
+                        { "value": "opus", "resolvedModel": "claude-opus", "displayName": "Opus", "description": "Le plus capable" },
+                        { "value": "sonnet", "resolvedModel": "claude-sonnet", "displayName": "Sonnet" }
+                    ] } } }));
+            }
             Some("control_request") => {
                 emit(json!({ "type": "control_response", "response": { "subtype": "success", "request_id": message["request_id"], "response": {} } }));
             }
@@ -291,7 +306,9 @@ fn main() {
                     session.result(interrupted);
                     continue;
                 }
-                let reply = if text == "mode" {
+                let reply = if text == "modèle" {
+                    format!("modèle{} : {}", if resumed { " [reprise]" } else { "" }, chosen.as_deref().unwrap_or("défaut"))
+                } else if text == "mode" {
                     format!("mode{} : {permission_mode}", if resumed { " [reprise]" } else { "" })
                 } else if text.contains("dossiers") {
                     format!("dossiers{} : {}", if resumed { " [reprise]" } else { "" }, add_dirs.join(" | "))

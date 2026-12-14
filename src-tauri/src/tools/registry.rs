@@ -17,16 +17,25 @@ pub enum ToolId {
     Claude,
     Codex,
     Opencode,
+    /// Antigravity CLI (Google).
+    Agy,
+    /// GitHub Copilot CLI.
+    Copilot,
+    /// Grok Build (xAI).
+    Grok,
     Node,
 }
 
 impl ToolId {
-    pub const ALL: [ToolId; 6] = [
+    pub const ALL: [ToolId; 9] = [
         ToolId::Git,
         ToolId::Gh,
         ToolId::Claude,
         ToolId::Codex,
         ToolId::Opencode,
+        ToolId::Agy,
+        ToolId::Copilot,
+        ToolId::Grok,
         ToolId::Node,
     ];
 
@@ -41,6 +50,9 @@ impl ToolId {
             ToolId::Claude => "claude",
             ToolId::Codex => "codex",
             ToolId::Opencode => "opencode",
+            ToolId::Agy => "agy",
+            ToolId::Copilot => "copilot",
+            ToolId::Grok => "grok",
             ToolId::Node => "node",
         }
     }
@@ -57,6 +69,9 @@ impl ToolId {
             ToolId::Claude => "Claude Code",
             ToolId::Codex => "Codex CLI",
             ToolId::Opencode => "OpenCode",
+            ToolId::Agy => "Antigravity CLI",
+            ToolId::Copilot => "GitHub Copilot CLI",
+            ToolId::Grok => "Grok Build",
             ToolId::Node => "Node.js",
         }
     }
@@ -68,6 +83,9 @@ impl ToolId {
             ToolId::Claude => "IA de code d'Anthropic",
             ToolId::Codex => "IA de code d'OpenAI",
             ToolId::Opencode => "IA de code ouverte, multi-fournisseurs",
+            ToolId::Agy => "IA de code de Google",
+            ToolId::Copilot => "IA de code de GitHub",
+            ToolId::Grok => "IA de code de xAI",
             ToolId::Node => "Prérequis des installations npm",
         }
     }
@@ -79,6 +97,9 @@ impl ToolId {
             ToolId::Claude => "2.0.0",
             ToolId::Codex => "0.40.0",
             ToolId::Opencode => "0.15.0",
+            // Pas de minimum publié pour les trois CLI pilotées par ACP (incertain : `agy acp`
+            // serait apparu en 1.5.0) ; une version sans ACP échoue au lancement avec un message.
+            ToolId::Agy | ToolId::Copilot | ToolId::Grok => "0.0.1",
             ToolId::Node => "18.0.0",
         }
     }
@@ -90,6 +111,10 @@ impl ToolId {
             ToolId::Claude => "https://docs.claude.com/claude-code",
             ToolId::Codex => "https://github.com/openai/codex",
             ToolId::Opencode => "https://opencode.ai",
+            // Pas de recette d'installation connue pour Antigravity : la page officielle.
+            ToolId::Agy => "https://antigravity.google/docs/cli",
+            ToolId::Copilot => "https://github.com/features/copilot/cli",
+            ToolId::Grok => "https://x.ai/cli",
             ToolId::Node => "https://nodejs.org",
         }
     }
@@ -99,6 +124,9 @@ impl ToolId {
             ToolId::Claude => Some(AiId::ClaudeCode),
             ToolId::Codex => Some(AiId::Codex),
             ToolId::Opencode => Some(AiId::Opencode),
+            ToolId::Agy => Some(AiId::Antigravity),
+            ToolId::Copilot => Some(AiId::Copilot),
+            ToolId::Grok => Some(AiId::Grok),
             _ => None,
         }
     }
@@ -108,6 +136,9 @@ impl ToolId {
             AiId::ClaudeCode => ToolId::Claude,
             AiId::Codex => ToolId::Codex,
             AiId::Opencode => ToolId::Opencode,
+            AiId::Antigravity => ToolId::Agy,
+            AiId::Copilot => ToolId::Copilot,
+            AiId::Grok => ToolId::Grok,
         }
     }
 
@@ -124,6 +155,12 @@ impl ToolId {
             ToolId::Codex => spec(&["login"], false),
             // Choix du fournisseur au clavier : il faut un vrai terminal.
             ToolId::Opencode => spec(&["auth", "login"], true),
+            // `agy login` ouvre le navigateur (doc officielle, « Installation and auth »).
+            ToolId::Agy => spec(&["login"], false),
+            // Flux d'appareil OAuth de GitHub : code affiché dans le journal.
+            ToolId::Copilot => spec(&["login"], false),
+            // Ouvre le navigateur (`grok login --device-auth` sur une machine distante).
+            ToolId::Grok => spec(&["login"], false),
             ToolId::Git | ToolId::Node => None,
         }
     }
@@ -385,6 +422,20 @@ pub fn recipes(tool: ToolId, os: Os) -> Vec<RecipeSpec> {
             ]
         }
 
+        // Antigravity : aucune recette vérifiée (installeur officiel à l'adresse incertaine) ;
+        // l'interface renvoie vers la page officielle.
+        (ToolId::Agy, _) => Vec::new(),
+
+        // Copilot : winget `GitHub.Copilot` ou npm `@github/copilot` (Node.js 22 au moins).
+        (ToolId::Copilot, Os::Windows) => vec![winget("GitHub.Copilot"), npm("@github/copilot")],
+        // Formule Homebrew `copilot-cli` : à revérifier.
+        (ToolId::Copilot, Os::Macos) => vec![brew("copilot-cli"), npm("@github/copilot")],
+        (ToolId::Copilot, Os::Linux) => vec![npm("@github/copilot")],
+
+        // Installeur officiel « unified » (docs.grok.com, Getting Started).
+        (ToolId::Grok, Os::Windows) => vec![script_windows("irm https://x.ai/cli/unified/install.ps1 | iex")],
+        (ToolId::Grok, _) => vec![script_unix("curl -fsSL https://x.ai/cli/unified/install.sh | bash")],
+
         (ToolId::Node, Os::Windows) => vec![winget("OpenJS.NodeJS.LTS")],
         (ToolId::Node, Os::Macos) => vec![brew("node")],
         (ToolId::Node, Os::Linux) => {
@@ -405,8 +456,16 @@ mod tests {
     fn every_tool_has_a_recipe_on_every_os() {
         for tool in ToolId::ALL {
             for os in [Os::Windows, Os::Macos, Os::Linux] {
-                assert!(!recipes(tool, os).is_empty(), "{tool:?} sur {os:?}");
+                // Antigravity : pas de recette vérifiée, la page officielle à la place.
+                assert_eq!(recipes(tool, os).is_empty(), tool == ToolId::Agy, "{tool:?} sur {os:?}");
             }
+        }
+        assert_eq!(
+            recipes(ToolId::Grok, Os::Windows)[0].display(),
+            "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://x.ai/cli/unified/install.ps1 | iex\""
+        );
+        for ai in AiId::ALL {
+            assert_eq!(ToolId::from_ai(ai).ai(), Some(ai));
         }
     }
 

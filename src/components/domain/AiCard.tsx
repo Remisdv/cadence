@@ -15,7 +15,7 @@ import { CommandBox } from "./CommandBox";
 import { ToolInstallDialog } from "./ToolInstallDialog";
 import { aiLabels } from "@/lib/domain/ai";
 import { aiOfTool, preferredRecipe, toolIcons, toolStatus } from "@/lib/domain/tools";
-import { pickFile } from "@/lib/platform";
+import { openExternal, pickFile } from "@/lib/platform";
 import { useSetToolPath, useTestAi } from "@/lib/query/queries";
 
 /** Fond de la tuile, comme dans la maquette (Bienvenue, IA de code). */
@@ -23,12 +23,18 @@ export const aiTileClass: Record<AiId, string> = {
   "claude-code": "bg-clay text-ink",
   codex: "bg-tx text-ink",
   opencode: "bg-purple text-ink",
+  antigravity: "bg-blue text-ink",
+  copilot: "bg-green text-ink",
+  grok: "bg-amber text-ink",
 };
 
 const vendors: Record<AiId, string> = {
   "claude-code": "Anthropic",
   codex: "OpenAI",
   opencode: "Open source",
+  antigravity: "Google",
+  copilot: "GitHub",
+  grok: "xAI",
 };
 
 /** `C:\Users\moi\.local\bin\claude.exe` → `~\.local\bin\claude.exe`. */
@@ -88,11 +94,13 @@ export function AiCard({ tool, node, platform, isDefault, onSetDefault }: AiCard
             <>
               <div className="text-body-sm leading-[1.65] text-tx3">
                 Aucun binaire <span className="mono text-tx2">{tool.id}</span> trouvé dans le PATH.{" "}
-                {recipe?.needs === "node"
-                  ? node?.version
-                    ? `Cadence peut l'installer avec npm (Node.js ${node.version} détecté), ou vous indiquez son emplacement.`
-                    : "Son installation passe par npm : installez d'abord Node.js, ou indiquez son emplacement."
-                  : "Cadence peut l'installer avec l'installeur officiel, ou vous indiquez son emplacement."}
+                {!recipe
+                  ? "Cadence n'a pas de recette d'installation vérifiée : installez-le depuis sa page officielle, ou indiquez son emplacement."
+                  : recipe.needs === "node"
+                    ? node?.version
+                      ? `Cadence peut l'installer avec npm (Node.js ${node.version} détecté), ou vous indiquez son emplacement.`
+                      : "Son installation passe par npm : installez d'abord Node.js, ou indiquez son emplacement."
+                    : "Cadence peut l'installer avec l'installeur officiel, ou vous indiquez son emplacement."}
               </div>
               {recipe && (
                 <>
@@ -161,14 +169,24 @@ export function AiCard({ tool, node, platform, isDefault, onSetDefault }: AiCard
         <div className="mt-3.5 flex flex-wrap gap-2">
           {missing ? (
             <>
-              <Button
-                size="compact"
-                icon="download"
-                disabled={!recipe || (recipe.needs === "node" && !node?.path)}
-                onClick={() => setDialog("install")}
-              >
-                Installer
-              </Button>
+              {recipe ? (
+                <Button
+                  size="compact"
+                  icon="download"
+                  disabled={recipe.needs === "node" && !node?.path}
+                  onClick={() => setDialog("install")}
+                >
+                  Installer
+                </Button>
+              ) : (
+                <Button
+                  size="compact"
+                  icon="external"
+                  onClick={() => void openExternal(tool.homepage)}
+                >
+                  Page officielle
+                </Button>
+              )}
               <Button variant="ghost" size="compact" onClick={locate}>
                 Localiser le binaire…
               </Button>

@@ -269,6 +269,7 @@ mod tests {
             title: "Développer l'issue 42".into(),
             ai: AiId::ClaudeCode,
             model: Some("opus".into()),
+            chosen_model: None,
             origin: "action:gestion-projet/developper-issue".into(),
             mode: ChatMode::Background,
             permissions: Permissions::AutoEdit,

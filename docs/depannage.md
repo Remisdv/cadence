@@ -16,10 +16,9 @@ tel quel (par exemple « Invalid API key · Please run /login »).
 
 ### Claude Code est introuvable
 
-Cadence cherche le binaire dans le `PATH`, puis dans les emplacements usuels (`~/.local/bin`,
-`~/.npm-global/bin`, `/opt/homebrew/bin`, `%APPDATA%\npm`). Sur macOS, une app lancée depuis le
-Finder n'hérite pas du `PATH` de votre shell. Vérifiez avec `which claude` (macOS, Linux) ou
-`where claude` (Windows), puis indiquez ce chemin avec **Localiser…**.
+Cadence cherche le binaire dans le `PATH`, puis dans les emplacements usuels (`%APPDATA%\npm`,
+`~/.local/bin`…). Vérifiez avec `where claude` dans un terminal, puis indiquez ce chemin avec
+**Localiser…**.
 
 ### Un agent s'arrête au bout d'un moment
 
@@ -50,16 +49,6 @@ minimum) ou utilisez une autre méthode de connexion.
 Il manque la portée `read:org`, ou l'organisation restreint l'accès des applications OAuth.
 Dans ce cas, un administrateur doit approuver l'application (github.com › Settings ›
 Applications), ou utilisez un jeton personnel autorisé pour l'organisation (SSO).
-
-### Linux : « trousseau indisponible »
-
-Cadence range le jeton via Secret Service. Installez et démarrez GNOME Keyring (`gnome-keyring`)
-ou KWallet, puis relancez Cadence.
-
-### macOS redemande l'accès au trousseau à chaque lancement
-
-Choisissez « Toujours autoriser » dans la fenêtre du trousseau. Après une mise à jour, macOS peut
-le redemander une fois.
 
 ## Projet
 
@@ -92,11 +81,6 @@ page des releases.
 Le fichier téléchargé ne correspond pas à la signature publiée : il a été altéré, ou le
 téléchargement est incomplet. Rien n'a été installé. Réessayez ; si l'erreur persiste,
 téléchargez l'installeur depuis la page des releases et signalez le problème.
-
-### Linux : la mise à jour automatique ne fait rien
-
-Seule l'AppImage se met à jour seule. Pour un paquet `.deb` ou `.rpm`, installez le nouveau
-paquet.
 
 ## Journaux
 

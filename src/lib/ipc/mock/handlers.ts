@@ -33,16 +33,19 @@ import { mockBus } from "./bus";
 import * as data from "./fixtures";
 import { versionReport } from "./versions";
 import { mockCatalogEntries, mockCatalogView } from "./catalog";
+import { toolOfAi } from "@/lib/domain/tools";
 import {
   answerApproval,
   answerQuestion,
   listMockChats,
   allowPendingApprovals,
+  chooseMockModel,
   mockActionGroup,
   mockChats,
   mockContexts,
   mockConversation,
   mockConversations,
+  mockModels,
   newChat,
   recordMockChatEvent,
   requestInterrupt,
@@ -107,6 +110,10 @@ const state = {
 let flowTimer: number | undefined;
 
 const LATENCY_MS = 120;
+/** Comme `actions::NO_AI` côté Rust : aucune IA choisie, et comment en connecter une. */
+const NO_AI =
+  "Aucune IA de code connectée : installez et connectez-en une (Claude Code, Codex CLI, OpenCode, Antigravity CLI, GitHub Copilot CLI ou Grok Build) dans Réglages › IA de code, puis choisissez-la par défaut.";
+
 const delay = (ms = LATENCY_MS) => new Promise((r) => setTimeout(r, ms));
 
 function fail(
@@ -439,7 +446,14 @@ const handlers: Handlers = {
     } catch (e) {
       fail("tool_set_path", (e as Error).message);
     }
-    const ai = { claude: "claudeCode", codex: "codex", opencode: "opencode" } as const;
+    const ai = {
+      claude: "claudeCode",
+      codex: "codex",
+      opencode: "opencode",
+      agy: "antigravity",
+      copilot: "copilot",
+      grok: "grok",
+    } as const;
     if (tool in ai) {
       const slot = state.settings.ai[ai[tool as keyof typeof ai]];
       slot.path = path?.trim() || null;
@@ -449,7 +463,7 @@ const handlers: Handlers = {
     return mockToolsReport(state.settings, state.plugins);
   },
   ai_test: async ({ ai }) => {
-    const tool = ai === "claude-code" ? "claude" : ai;
+    const tool = toolOfAi[ai];
     try {
       return await mockTestAi(tool, cliOutcome);
     } catch (e) {
@@ -571,7 +585,8 @@ const handlers: Handlers = {
   chat_send: ({ input }) => {
     const text = input.text.trim();
     if (!text) fail("chat_send", "Le message est vide.");
-    const ai = input.ai ?? state.settings.defaultAi ?? "claude-code";
+    const ai = input.ai ?? state.settings.defaultAi;
+    if (!ai) fail("chat_send", NO_AI);
     const origin = input.plugin ? `plugin:${input.plugin}` : "user";
     const repos = input.session ? [] : chatRepos("chat_send", input.repos ?? []);
     const id = input.session ?? newChat(state.chats, text, ai, input.permissions, origin).id;
@@ -580,6 +595,7 @@ const handlers: Handlers = {
     if (!input.session && repos.length) openChatRepos(id, repos);
     if (chat.session.state === "running" || chat.session.state === "waiting-approval")
       fail("chat_send", "Un tour est déjà en cours dans cette conversation.");
+    chooseMockModel(state.chats, id, input.model);
     // Comme le back : pièces jointes copiées dans `pieces-jointes/`, listées après le texte.
     const joined = (input.attachments ?? []).map(
       (p) => `- pieces-jointes/${p.split(/[\\/]/).pop()}`,
@@ -591,6 +607,7 @@ const handlers: Handlers = {
     void simulateTurn(state.chats, id, text);
     return { session: id };
   },
+  chat_models: ({ ai }) => mockModels(ai),
   chat_interrupt: ({ session }) => {
     const chat = state.chats.get(session);
     if (chat?.session.state !== "running")
@@ -615,10 +632,8 @@ const handlers: Handlers = {
         `L'action « ${action.label} » attend un contexte de type « ${action.context} ».`,
       );
     const ai =
-      input.ai ??
-      state.settings.actionAi[`${plugin.id}/${action.id}`] ??
-      state.settings.defaultAi ??
-      "claude-code";
+      input.ai ?? state.settings.actionAi[`${plugin.id}/${action.id}`] ?? state.settings.defaultAi;
+    if (!ai) fail("action_run", NO_AI);
     let grouping: ReturnType<typeof mockActionGroup>;
     try {
       grouping = mockActionGroup(plugin.id, input.context ?? null);

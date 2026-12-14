@@ -316,6 +316,7 @@ describe("colonne du chat et barre du plugin (recette du 21/10)", () => {
     title: id,
     ai: "claude-code",
     model: null,
+    chosenModel: null,
     origin: "user",
     mode: "chat",
     permissions: "ask",

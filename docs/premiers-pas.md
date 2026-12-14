@@ -17,8 +17,7 @@ L'écran propose les méthodes dans cet ordre :
 | **Jeton personnel** | vous collez un jeton classique dans l'app | rien |
 
 Quelle que soit la méthode, le jeton est **validé auprès de GitHub**, puis rangé dans le trousseau
-du système (Keychain sur macOS, Gestionnaire d'identifiants sous Windows, Secret Service sous
-Linux). Il n'est jamais affiché, jamais écrit dans un fichier et jamais transmis à l'interface :
+du système (Gestionnaire d'identifiants Windows). Il n'est jamais affiché, jamais écrit dans un fichier et jamais transmis à l'interface :
 toutes les requêtes GitHub partent du cœur Rust de l'app.
 
 ### Portées du jeton
@@ -77,5 +76,5 @@ milestone nommé `0.1.0`, par exemple) ou par la clôture de version de Cadence.
 
 ## Palette de commandes
 
-`Ctrl+K` (`⌘K` sur macOS) ouvre la palette : changer de dépôt, créer une issue, aller à un
+`Ctrl+K` ouvre la palette : changer de dépôt, créer une issue, aller à un
 écran, clore la version… C'est le moyen le plus rapide de naviguer dans Cadence.

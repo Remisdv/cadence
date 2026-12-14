@@ -225,6 +225,7 @@ pub fn run() {
             commands::chat::plugin_conversations,
             commands::chat::plugin_conversation_get,
             commands::chat::chat_send,
+            commands::chat::chat_models,
             commands::chat::chat_interrupt,
             commands::chat::chat_answer,
             commands::actions::action_run,

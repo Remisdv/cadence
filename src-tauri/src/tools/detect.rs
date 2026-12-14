@@ -29,6 +29,8 @@ pub fn usual_locations(tool: ToolId, home: Option<&Path>) -> Vec<PathBuf> {
         match tool {
             ToolId::Claude => dirs.push(home.join(".claude").join("local")),
             ToolId::Opencode => dirs.push(home.join(".opencode").join("bin")),
+            // Emplacement de l'installeur de Grok Build : supposé (`~/.grok/bin`), à revérifier.
+            ToolId::Grok => dirs.push(home.join(".grok").join("bin")),
             _ => {}
         }
         dirs.push(home.join(".local").join("bin"));
@@ -37,6 +39,15 @@ pub fn usual_locations(tool: ToolId, home: Option<&Path>) -> Vec<PathBuf> {
     if cfg!(windows) {
         if let Ok(appdata) = std::env::var("APPDATA") {
             dirs.push(PathBuf::from(appdata).join("npm"));
+        }
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let local = PathBuf::from(local);
+            // Installeur PowerShell d'Antigravity : `%LOCALAPPDATA%\agy\bin` (guides tiers).
+            if tool == ToolId::Agy {
+                dirs.push(local.join("agy").join("bin"));
+            }
+            // Raccourcis des paquets winget (GitHub Copilot CLI…).
+            dirs.push(local.join("Microsoft").join("WinGet").join("Links"));
         }
         let program_files =
             std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into());
@@ -164,6 +175,18 @@ pub async fn login_state(tool: ToolId, path: &Path) -> Login {
             Some(_) => Login::NotConnected,
             None => Login::Unknown,
         },
+        // `agy login --status` : code 0 si connecté, 1 sinon (doc officielle).
+        ToolId::Agy => match run(path, &["login", "--status"], QUICK_TIMEOUT).await {
+            Some(out) if out.ok => Login::Connected(None),
+            // Version sans `--status` (option inconnue) : état inconnu plutôt que « non connecté ».
+            Some(out) if out.text.to_lowercase().contains("unknown") || out.text.contains("unexpected") => Login::Unknown,
+            Some(_) => Login::NotConnected,
+            None => Login::Unknown,
+        },
+        // Pas de commande d'état connue : jeton GitHub (`COPILOT_GITHUB_TOKEN`, `GH_TOKEN`) ou
+        // connexion enregistrée pour Copilot, jeton en cache ou `XAI_API_KEY` pour Grok. Une
+        // session sans compte le dit au premier message.
+        ToolId::Copilot | ToolId::Grok => Login::Unknown,
         ToolId::Git | ToolId::Node => Login::Unknown,
     }
 }
@@ -303,6 +326,15 @@ pub async fn ai_test(tool: ToolId, path: &Path) -> CliTest {
         return cli::run_test(path).await.0;
     }
     let started = Instant::now();
+    if let Some(ai) = tool.ai().filter(|ai| crate::ai::acp::agent(*ai).is_some()) {
+        let result = tokio::time::timeout(TEST_TIMEOUT, crate::ai::acp::test_prompt(ai, path, TEST_PROMPT)).await;
+        let latency_ms = started.elapsed().as_millis().min(u32::MAX as u128) as u32;
+        return match result {
+            Ok(Ok(())) => CliTest { ok: true, latency_ms, message: None },
+            Ok(Err(err)) => CliTest { ok: false, latency_ms, message: Some(err.to_string()) },
+            Err(_) => CliTest { ok: false, latency_ms, message: Some(format!("pas de réponse en {} s", TEST_TIMEOUT.as_secs())) },
+        };
+    }
     let args: &[&str] = match tool {
         ToolId::Codex => &["exec", "--skip-git-repo-check", TEST_PROMPT],
         _ => &["run", TEST_PROMPT],

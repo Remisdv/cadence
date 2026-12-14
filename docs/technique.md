@@ -7,7 +7,8 @@ releases : [release.md](release.md).
 ## Contexte
 
 Application de bureau Tauri 2. **Cadence 2 (0.3.0, branche `cadence-2`)** : un hôte entre les IA
-de code (Claude Code, Codex CLI, OpenCode) et des plugins installés depuis le catalogue public
+de code (Claude Code, Codex CLI, OpenCode ; Antigravity CLI, GitHub Copilot CLI et Grok Build par
+l'Agent Client Protocol, `ai/acp.rs`) et des plugins installés depuis le catalogue public
 `RemiSDV/cadence-plugins` ; la gestion de projet GitHub de Cadence 1 (tag `v0.2-final`) devient le
 plugin `gestion-projet`, les agents deviennent des boutons liés à des skills.
 
@@ -41,15 +42,11 @@ pnpm tauri:mock   # app de bureau, back mocké (tant que les commandes Rust ne s
 
 ### Installer Cadence depuis les sources
 
-Pour une autre plateforme que celles des [releases](../README.md#télécharger), ou pour tester une branche,
-chacun construit l'app sur sa machine (procédure de release : [release.md](release.md)).
+Cadence est **Windows only**. Pour tester une branche, chacun construit l'app sur sa machine
+(procédure de release : [release.md](release.md)).
 
-1. Prérequis : Node 20+ et pnpm, Rust stable (`rustup`), plus selon le système :
-   - **Windows** : Visual Studio Build Tools avec « Développement Desktop en C++ » (Rust MSVC) ;
-     WebView2 est déjà présent sur Windows 10 et 11 ;
-   - **macOS** : outils en ligne de commande Xcode (`xcode-select --install`) ;
-   - **Linux** : `libwebkit2gtk-4.1-dev`, `build-essential`, `libssl-dev`,
-     `libayatana-appindicator3-dev`, `librsvg2-dev` (noms Debian/Ubuntu).
+1. Prérequis : Node 20+ et pnpm, Rust stable (`rustup`), Visual Studio Build Tools avec
+   « Développement Desktop en C++ » (Rust MSVC) ; WebView2 est déjà présent sur Windows 10 et 11.
 2. Construire :
 
    ```bash
@@ -58,10 +55,9 @@ chacun construit l'app sur sa machine (procédure de release : [release.md](rele
    pnpm tauri build
    ```
 
-3. L'installeur est dans `src-tauri/target/release/bundle/` : `nsis/*.exe` ou `msi/*.msi` sous
-   Windows, `dmg/*.dmg` sous macOS, `deb/`, `rpm/` ou `appimage/` sous Linux. Non signé : Windows
-   affiche « éditeur inconnu » (Informations complémentaires › Exécuter quand même), macOS demande
-   un clic droit › Ouvrir la première fois.
+3. L'installeur est dans `src-tauri/target/release/bundle/` : `nsis/*.exe` ou `msi/*.msi`. Non
+   signé, Windows affiche « éditeur inconnu » (Informations complémentaires › Exécuter quand
+   même).
 
 ### Connexion GitHub
 
@@ -256,9 +252,9 @@ texte ou un nouveau rayon se déclare aussi dans `src/lib/cn.ts` pour que `cn()`
 - **Distribution (1.0.0)** : mise à jour automatique (`tauri-plugin-updater`, manifeste
   `latest.json` des releases GitHub, paquets signés minisign) avec vérification silencieuse au
   lancement et Réglages › **À propos** (version, recherche, téléchargement avec progression,
-  redémarrage). Workflows `.github/workflows/ci.yml` (typecheck, tests, build, clippy et tests
-  Rust sur les trois OS) et `release.yml` (tag `v*` → brouillon de release, macOS universel signé
-  et notarisé, Windows signé par Azure Trusted Signing ou certificat, Linux). Avant la première
+  redémarrage). Workflows `.github/workflows/ci.yml` (typecheck, tests et build du front ; clippy
+  et tests Rust, sous Linux : Windows se construit en local) et `release.yml` (lancée à la main depuis un tag `v*` → brouillon de
+  release Windows, signé par Azure Trusted Signing ou certificat). Avant la première
   release : clé publique de l'updater à coller dans `tauri.conf.json` et secrets, voir
   [release.md](release.md). Build local sans clé : `pnpm tauri:build:unsigned`.
 - **Console des agents** (barre latérale › Console agents) : une carte par agent (statut, autonomie,

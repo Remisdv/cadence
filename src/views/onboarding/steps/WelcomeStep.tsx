@@ -11,6 +11,7 @@ const ais: { name: string; icon: IconName; tile: string }[] = [
   { name: "Claude Code", icon: "sparkle", tile: "bg-clay" },
   { name: "Codex CLI", icon: "terminal", tile: "bg-tx" },
   { name: "OpenCode", icon: "code", tile: "bg-purple" },
+  { name: "Antigravity, Copilot, Grok", icon: "layers", tile: "bg-blue" },
 ];
 
 const features: { icon: IconName; label: string }[] = [

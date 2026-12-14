@@ -7,7 +7,7 @@
 //!   env : OPENCODE_SERVER_PASSWORD (aléatoire, authentification Basic `opencode:<mot de passe>`),
 //!         OPENCODE_CONFIG_CONTENT (passerelle, permissions, consignes, skills), CADENCE_MCP_TOKEN
 //! POST /session { title } | GET /session/:id (reprise)
-//! POST /session/:id/prompt_async { parts } ; POST /session/:id/abort
+//! POST /session/:id/prompt_async { parts, model?: { providerID, modelID } } ; POST /session/:id/abort
 //! POST /permission/:id/reply { reply: once | always | reject }
 //! ```
 
@@ -75,6 +75,8 @@ pub struct OpencodeSession {
     shared: Arc<Shared>,
     child: Arc<tokio::sync::Mutex<TreeChild>>,
     events_task: JoinHandle<()>,
+    /// Modèle choisi (`fournisseur/modèle`), passé à chaque message ; sinon celui d'OpenCode.
+    model: Option<String>,
     _files: SessionFiles,
 }
 
@@ -161,6 +163,7 @@ impl OpencodeSession {
             shared,
             child,
             events_task: tokio::spawn(async {}),
+            model: launch.model.clone(),
             _files: launch.files,
         };
         match session.open(launch.resume.as_deref(), &launch.title).await {
@@ -186,7 +189,7 @@ impl OpencodeSession {
             session.kill().await;
             return Err(AppError::Internal("Le flux d'événements d'OpenCode ne répond pas.".into()));
         }
-        let _ = events.send(AiEvent::SessionStarted { native_id: session.session_id.clone(), model: None });
+        let _ = events.send(AiEvent::SessionStarted { native_id: session.session_id.clone(), model: session.model.clone() });
         Ok(session)
     }
 
@@ -245,7 +248,10 @@ impl OpencodeSession {
             return Err(AppError::Internal("OpenCode s'est arrêté.".into()));
         }
         self.shared.running.store(true, Ordering::SeqCst);
-        let body = json!({ "parts": [{ "type": "text", "text": text }] });
+        let mut body = json!({ "parts": [{ "type": "text", "text": text }] });
+        if let Some(model) = self.model.as_deref().and_then(super::models::opencode_model) {
+            body["model"] = model;
+        }
         self.send_json(reqwest::Method::POST, &format!("/session/{}/prompt_async", self.session_id), Some(body))
             .await
             .map(|_| ())

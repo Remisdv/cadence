@@ -31,6 +31,7 @@ import {
   type ChatItem,
   type ChatTurn,
 } from "@/lib/domain/chat";
+import { shortModel } from "@/lib/domain/models";
 import type { AiQuestion, ApprovalDecision, QuestionAnswer } from "@/lib/types";
 
 type Item<K extends ChatItem["kind"]> = Extract<ChatItem, { kind: K }>;
@@ -39,7 +40,8 @@ export interface ChatThreadProps {
   items: ChatItem[];
   /** Nom de l'IA (« Claude Code »). */
   ai: string;
-  /** Modèle annoncé par la session (« claude-opus-5 »). */
+  /** Modèle annoncé par la session (« claude-opus-5 ») : celui des tours dont l'historique ne
+   *  dit pas le modèle (conversations d'avant le choix du modèle). */
   model?: string | null;
   /** Un tour est en cours : indicateur d'attente tant que rien n'arrive. */
   running?: boolean;
@@ -107,8 +109,10 @@ function TurnView({
   const rows = showCommands ? visible : fold(visible, unfolded);
   const end = turn.reply.find((i): i is Item<"turn"> => i.kind === "turn");
   const tools = turn.reply.filter((i) => i.kind === "tool" || i.kind === "command").length;
+  // Modèle de ce tour, sinon (ancien historique) celui de la session.
+  const used = turn.model === undefined ? model : turn.model;
   const meta = [
-    model ? shortModel(model) : null,
+    used ? shortModel(used) : null,
     tools > 0 ? `${tools} outil${tools > 1 ? "s" : ""}` : null,
     end && end.durationMs > 0 ? formatDuration(end.durationMs) : null,
   ].filter(Boolean);
@@ -250,14 +254,6 @@ export function ActivitySummary({
       </span>
     </button>
   );
-}
-
-/** `claude-opus-5` → `Opus 5`, `claude-haiku-4-5-20251001` → `Haiku 4.5`. */
-function shortModel(model: string): string {
-  const m = /^claude-([a-z]+)-(\d+)(?:-(\d))?(?:-\d{8})?$/.exec(model);
-  if (!m) return model;
-  const name = m[1]!.charAt(0).toUpperCase() + m[1]!.slice(1);
-  return m[3] ? `${name} ${m[2]}.${m[3]}` : `${name} ${m[2]}`;
 }
 
 export function AiTile() {

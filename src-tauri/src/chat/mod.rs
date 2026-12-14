@@ -1,6 +1,6 @@
 //! Chat du cœur (plan § 5, révision 1.1 : un chat global, plus de sessions par espace).
 //!
-//! Une conversation = une session d'IA (Claude Code, Codex CLI ou OpenCode), fixée à la création. Un
+//! Une conversation = une session d'IA (Claude Code, Codex CLI, OpenCode ou une CLI ACP), fixée à la création. Un
 //! tour : `send` enregistre le message, démarre au besoin le processus de la CLI (préparation,
 //! jeton de passerelle, reprise par `native_id`), envoie le texte ; les événements normalisés
 //! sont enregistrés (deltas exclus) et poussés au front (`chat://event`, `chat://state`).
@@ -28,6 +28,13 @@
 //! changement de la liste commence par une note qui donne à l'IA les dossiers de chaque dépôt ;
 //! un dépôt retiré est refermé (relance de la CLI au tour suivant), son worktree reste sur le
 //! disque avec le travail en cours.
+//!
+//! Modèle d'une conversation (sélecteur du composeur, à côté de l'IA) : chaque message peut
+//! en changer (`ChatSendInput::model`), le dernier choix est mémorisé (`chosen_model`). Comme
+//! un mode changé, un autre modèle relance la CLI avec la reprise de sa session native : le fil
+//! continue. Le modèle annoncé par la CLI est enregistré dans l'historique quand il change
+//! (`SessionStarted`) : chaque tour garde le modèle qui l'a fait. Les modèles proposés sont
+//! découverts auprès de chaque CLI (`ai::models`).
 //!
 //! « Autoriser pour la session » vaut pour la famille de la demande (`ai::session_rules` :
 //! programmes d'une commande, modifications de fichiers, outil) jusqu'à la fermeture de Cadence :
@@ -62,6 +69,7 @@ use crate::{
             AiErrorKind, AiEvent, AiQuestion, ApprovalDecision, ApprovalKind, QuestionAnswer, QuestionOption, answers_summary, check_answers,
         },
         grants::DirGrants,
+        models::{self, AiModels, ModelCatalog},
         session::{AiLaunch, AiSession},
         session_rules::{ApprovalInfo, SessionRules},
         staging::{self, StagedSkill},
@@ -133,6 +141,11 @@ pub struct ChatSendInput {
     #[serde(default)]
     #[ts(optional)]
     pub repos: Option<Vec<String>>,
+    /// Modèle de ce message et des suivants : absent = celui de la conversation, chaîne vide
+    /// = « Par défaut » de la CLI, sinon la valeur passée à la CLI (`ai::models`).
+    #[serde(default)]
+    #[ts(optional)]
+    pub model: Option<String>,
 }
 
 /// Dépôts ouverts à une conversation, au plus.
@@ -319,6 +332,8 @@ struct Live {
     mode: SessionMode,
     /// Mode de la conversation au lancement de la CLI.
     permissions: Permissions,
+    /// Modèle choisi au lancement de la CLI.
+    model: Option<String>,
     /// Worktrees ouverts à la CLI à son lancement.
     dirs: Vec<PathBuf>,
     /// Place dans la file des exécutions de fond, rendue à la fermeture du processus.
@@ -350,6 +365,8 @@ pub struct ChatService {
     opened: StdMutex<HashMap<String, BTreeMap<String, PathBuf>>>,
     /// Dépôts annoncés à l'IA par la dernière note (`repos_note`) de chaque conversation.
     announced: StdMutex<HashMap<String, Vec<String>>>,
+    /// Modèles proposés par chaque IA (découverts, en cache).
+    models: ModelCatalog,
     /// Conversations dont l'utilisateur a arrêté le tour : sa fin, même en échec côté CLI
     /// (`error_during_execution` quand un accord attendait), est un arrêt (recette du 21/10, R05).
     stopping: StdMutex<HashSet<String>>,
@@ -391,6 +408,7 @@ impl ChatService {
             waiting: StdMutex::default(),
             opened: StdMutex::default(),
             announced: StdMutex::default(),
+            models: ModelCatalog::default(),
             stopping: StdMutex::default(),
         })
     }
@@ -429,6 +447,11 @@ impl ChatService {
             events: self.store.events(id).await?,
             worktrees: self.granted(id).into_iter().map(|dir| dir.display().to_string()).collect(),
         })
+    }
+
+    /// Modèles proposés pour `ai`, lus auprès de sa CLI (cache d'une heure ; `refresh` relit).
+    pub async fn models(&self, ai: AiId, refresh: bool) -> AiModels {
+        self.models.get(ai, (self.locate)(ai), refresh).await
     }
 
     pub async fn rename(&self, id: &str, title: &str) -> AppResult<ChatSessionRow> {
@@ -554,11 +577,16 @@ impl ChatService {
                 let repos = self.checked_repos(input.repos.as_deref().unwrap_or_default())?;
                 let ai = input.ai.unwrap_or(AiId::ClaudeCode);
                 let now = now_iso();
+                let chosen = match &input.model {
+                    Some(model) => models::chosen(Some(model)),
+                    None => (ai == AiId::ClaudeCode).then(|| self.config.model.clone()).flatten(),
+                };
                 let row = ChatSessionRow {
                     id: new_id(),
                     title: title_of(&text),
                     ai,
-                    model: (ai == AiId::ClaudeCode).then(|| self.config.model.clone()).flatten(),
+                    model: None,
+                    chosen_model: chosen,
                     origin: send_origin(input.plugin.as_deref())?,
                     mode: ChatMode::Chat,
                     permissions: input.permissions.unwrap_or_default(),
@@ -577,6 +605,12 @@ impl ChatService {
         let row = self.store.get(&id).await?;
         if matches!(row.state, ChatState::Running | ChatState::WaitingApproval) {
             return Err(AppError::Validation("Un tour est déjà en cours dans cette conversation.".into()));
+        }
+        // Autre modèle : la CLI est relancée (reprise) pour ce tour.
+        if let Some(model) = input.model.as_deref()
+            && models::chosen(Some(model)) != row.chosen_model
+        {
+            self.store.set_chosen_model(&id, models::chosen(Some(model)).as_deref()).await?;
         }
         let files = input.attachments.unwrap_or_default();
         let copied = copy_attachments(&self.config.sessions_root.join(&id), &files)?;
@@ -604,7 +638,7 @@ impl ChatService {
                 return Err(err);
             }
         };
-        let (session, turn_slot) = match self.ensure_live(id, mode, permit).await {
+        let (session, turn_slot) = match self.ensure_live(id, turn, mode, permit).await {
             Ok(live) => live,
             Err(err) => {
                 self.record(id, turn, AiEvent::Error { kind: AiErrorKind::Other, message: err.to_string() }).await?;
@@ -635,7 +669,8 @@ impl ChatService {
             id: new_id(),
             title: start.title,
             ai: start.ai,
-            model: (start.ai == AiId::ClaudeCode).then(|| self.config.model.clone()).flatten(),
+            model: None,
+            chosen_model: (start.ai == AiId::ClaudeCode).then(|| self.config.model.clone()).flatten(),
             origin: start.origin,
             mode: start.mode,
             permissions: match start.mode {
@@ -733,6 +768,8 @@ impl ChatService {
     async fn ensure_live(
         self: &Arc<Self>,
         id: &str,
+        // Tour qui lance la CLI : les événements de la poignée de main (Codex, OpenCode) y vont.
+        turn_no: u32,
         mode: SessionMode,
         permit: Option<OwnedSemaphorePermit>,
     ) -> AppResult<(Arc<AiSession>, Arc<AtomicU32>)> {
@@ -741,10 +778,10 @@ impl ChatService {
         let permissions = launch_permissions(row.permissions, mode);
         let mut live = self.live.lock().await;
         if let Some(entry) = live.get_mut(id) {
-            // Un tour en cours garde son processus ; sinon, un worktree ouvert ou un mode changé
-            // depuis le lancement relance la CLI (reprise de la session native) pour qu'elle les
-            // reçoive.
-            let same = entry.dirs == dirs && entry.permissions == permissions;
+            // Un tour en cours garde son processus ; sinon, un worktree ouvert, un mode ou un
+            // modèle changé depuis le lancement relance la CLI (reprise de la session native)
+            // pour qu'elle les reçoive.
+            let same = entry.dirs == dirs && entry.permissions == permissions && entry.model == row.chosen_model;
             if entry.session.is_alive() && (same || entry.session.is_running()) {
                 entry.last_used = Instant::now();
                 return Ok((entry.session.clone(), entry.turn.clone()));
@@ -770,7 +807,7 @@ impl ChatService {
         let token = self.gateway.as_ref().map(|g| g.context.tokens.issue(SessionScope { session: id.into(), run }));
         let files = staging::stage(&self.config.staging_root, id, self.gateway.as_ref().map(|g| g.url.as_str()), &(self.skills)())?;
         let (tx, rx) = mpsc::unbounded_channel();
-        let turn = Arc::new(AtomicU32::new(0));
+        let turn = Arc::new(AtomicU32::new(turn_no));
         // Le consommateur part avant le démarrage : Codex et OpenCode annoncent leur session
         // pendant la poignée de main.
         tokio::spawn(consume(Arc::downgrade(self), id.to_string(), turn.clone(), rx));
@@ -784,7 +821,7 @@ impl ChatService {
                     gateway_url: self.gateway.as_ref().map(|g| g.url.clone()),
                     token,
                     resume,
-                    model: row.model.clone().filter(|_| row.ai == AiId::ClaudeCode),
+                    model: row.chosen_model.clone(),
                     mode,
                     permissions,
                     title: row.title.clone(),
@@ -801,7 +838,16 @@ impl ChatService {
         );
         live.insert(
             id.to_string(),
-            Live { session: session.clone(), turn: turn.clone(), last_used: Instant::now(), mode, permissions, dirs, _permit: permit },
+            Live {
+                session: session.clone(),
+                turn: turn.clone(),
+                last_used: Instant::now(),
+                mode,
+                permissions,
+                model: row.chosen_model.clone(),
+                dirs,
+                _permit: permit,
+            },
         );
         Ok((session, turn))
     }
@@ -883,7 +929,7 @@ impl ChatService {
     /// Ferme le processus et attend sa fin : la session native est libre pour une reprise.
     /// Le jeton de passerelle reste valide (la conversation continue).
     async fn close_now(&self, id: &str, session: Arc<AiSession>) {
-        tracing::info!(session = id, "worktree ouvert ou mode changé : la CLI est relancée (reprise)");
+        tracing::info!(session = id, "worktree ouvert, mode ou modèle changé : la CLI est relancée (reprise)");
         match Arc::try_unwrap(session) {
             Ok(session) => session.close(self.config.close_grace).await,
             Err(shared) => shared.kill().await,
@@ -1305,9 +1351,16 @@ async fn consume(service: Weak<ChatService>, id: String, turn: Arc<AtomicU32>, m
         };
         let result = match &event {
             AiEvent::SessionStarted { native_id, model } => {
-                let saved = service.store.set_native(&id, native_id, model.as_deref()).await;
-                (service.sink)(ChatNotice::Event(ChatEventPayload { session: id.clone(), seq: None, turn, event }));
-                saved
+                // Un modèle qui change reste dans l'historique : chaque tour garde le sien.
+                let before = service.store.get(&id).await.ok().and_then(|row| row.model);
+                let changed = *model != before;
+                match service.store.set_native(&id, native_id, model.as_deref()).await {
+                    Ok(()) if changed => service.record(&id, turn, event).await.map(|_| ()),
+                    saved => {
+                        (service.sink)(ChatNotice::Event(ChatEventPayload { session: id.clone(), seq: None, turn, event }));
+                        saved
+                    }
+                }
             }
             AiEvent::MessageDelta { .. } => {
                 (service.sink)(ChatNotice::Event(ChatEventPayload { session: id.clone(), seq: None, turn, event }));

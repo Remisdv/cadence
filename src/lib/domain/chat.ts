@@ -69,6 +69,9 @@ export type ChatItem =
       cancelled: boolean;
     }
   | { kind: "report"; key: string; text: string; progress: number | null; final: boolean }
+  /** Modèle annoncé par la CLI (enregistré quand il change) : pas une ligne du fil, il dit
+   *  quel modèle a fait les tours suivants (`groupTurns`). */
+  | { kind: "model"; key: string; model: string | null }
   | {
       kind: "turn";
       key: string;
@@ -235,7 +238,7 @@ export function applyEvent(thread: ChatThread, event: AiEvent, key: string): Cha
     case "error":
       return push({ kind: "error", key, error: event.kind, message: event.message });
     case "session-started":
-      return thread;
+      return push({ kind: "model", key, model: event.model });
   }
 }
 
@@ -292,13 +295,21 @@ export interface ChatTurn {
   key: string;
   user: Extract<ChatItem, { kind: "user" }> | null;
   reply: ChatItem[];
+  /** Modèle qui a fait ce tour (dernier annoncé) ; `undefined` : inconnu (ancien historique). */
+  model?: string | null;
 }
 
 export function groupTurns(items: ChatItem[]): ChatTurn[] {
   const turns: ChatTurn[] = [];
+  // Modèle en cours : `undefined` tant qu'aucun n'a été annoncé (anciens historiques).
+  let model: string | null | undefined;
   for (const item of items) {
-    if (item.kind === "user") turns.push({ key: item.key, user: item, reply: [] });
-    else if (turns.length === 0) turns.push({ key: item.key, user: null, reply: [item] });
+    if (item.kind === "model") {
+      model = item.model;
+      const last = turns.at(-1);
+      if (last) last.model = model;
+    } else if (item.kind === "user") turns.push({ key: item.key, user: item, reply: [], model });
+    else if (turns.length === 0) turns.push({ key: item.key, user: null, reply: [item], model });
     else turns.at(-1)!.reply.push(item);
   }
   return turns;

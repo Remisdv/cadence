@@ -36,6 +36,9 @@ export const toolIcons: Record<ToolId, IconName> = {
   claude: "sparkle",
   codex: "terminal",
   opencode: "code",
+  agy: "rocket",
+  copilot: "bot",
+  grok: "bolt",
   node: "package",
 };
 
@@ -43,12 +46,18 @@ const AI_OF_TOOL: Partial<Record<ToolId, AiId>> = {
   claude: "claude-code",
   codex: "codex",
   opencode: "opencode",
+  agy: "antigravity",
+  copilot: "copilot",
+  grok: "grok",
 };
 
 export const toolOfAi: Record<AiId, ToolId> = {
   "claude-code": "claude",
   codex: "codex",
   opencode: "opencode",
+  antigravity: "agy",
+  copilot: "copilot",
+  grok: "grok",
 };
 
 export const aiOfTool = (tool: ToolId): AiId | undefined => AI_OF_TOOL[tool];
@@ -95,10 +104,12 @@ export const installable = (tools: ToolInfo[]) =>
     )
     .sort((a, b) => Number(b.id === "node") - Number(a.id === "node"));
 
-/** « Demandé par » : requis s'il y en a un, sinon optionnel. */
-export function requestLabel(tool: ToolInfo): { label: string; tone: BadgeTone } {
-  if (tool.requestedBy.some((r) => r.kind === "ai" && !r.optional))
-    return { label: "par défaut", tone: "clay" };
+/** « Demandé par » : IA par défaut, requis s'il y en a un, sinon optionnel. */
+export function requestLabel(
+  tool: ToolInfo,
+  defaultAi: AiId | null = null,
+): { label: string; tone: BadgeTone } {
+  if (defaultAi && tool.id === toolOfAi[defaultAi]) return { label: "par défaut", tone: "clay" };
   if (tool.required) return { label: "requis", tone: "clay" };
   return { label: "optionnel", tone: "neutral" };
 }

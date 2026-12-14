@@ -89,6 +89,8 @@ export type { ChatEventRow } from "./bindings/ChatEventRow";
 export type { ChatSessionDetail } from "./bindings/ChatSessionDetail";
 export type { ChatSendInput } from "./bindings/ChatSendInput";
 export type { ChatSendResult } from "./bindings/ChatSendResult";
+export type { AiModel } from "./bindings/AiModel";
+export type { AiModels } from "./bindings/AiModels";
 export type { ChatEventPayload } from "./bindings/ChatEventPayload";
 export type { ChatStatePayload } from "./bindings/ChatStatePayload";
 export type { SettingsFieldError } from "./bindings/SettingsFieldError";

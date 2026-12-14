@@ -1,7 +1,7 @@
 /**
  * Registre d'outils simulé (`tools_list`, `tool_install`, `tool_login`, `ai_test`) : la machine
  * des maquettes V2-Onboarding-Tools (Git et Node.js prêts, GitHub CLI manquant, Codex à
- * connecter, OpenCode absent). Installations et connexions rejouent un journal réaliste.
+ * connecter, OpenCode, Antigravity et Grok absents, Copilot prêt). Installations et connexions rejouent un journal réaliste.
  *
  * `&tools=ready` : tout est prêt ; `&tools=bare` : seul Git est installé.
  */
@@ -63,6 +63,15 @@ const machine: Record<ToolId, MockTool> = {
           connected: preset === "ready",
         },
   opencode: missing,
+  agy:
+    preset === "ready"
+      ? installed("C:\\Users\\moi\\AppData\\Local\\agy\\bin\\agy.exe", "1.6.2")
+      : missing,
+  copilot:
+    preset === "bare"
+      ? missing
+      : installed("C:\\Users\\moi\\AppData\\Roaming\\npm\\copilot.cmd", "1.0.4"),
+  grok: preset === "ready" ? installed("C:\\Users\\moi\\.grok\\bin\\grok.exe", "0.3.1") : missing,
   node: preset === "bare" ? missing : installed("C:\\Program Files\\nodejs\\node.exe", "22.11.0"),
 };
 
@@ -132,6 +141,40 @@ const META: Record<
     interactive: true,
     recipes: [npm("opencode-ai")],
   },
+  agy: {
+    name: "Antigravity CLI",
+    description: "IA de code de Google",
+    min: "0.0.1",
+    homepage: "https://antigravity.google/docs/cli",
+    login: "agy login",
+    recipes: [],
+  },
+  copilot: {
+    name: "GitHub Copilot CLI",
+    description: "IA de code de GitHub",
+    min: "0.0.1",
+    homepage: "https://github.com/features/copilot/cli",
+    login: "copilot login",
+    recipes: [winget("GitHub.Copilot"), npm("@github/copilot")],
+  },
+  grok: {
+    name: "Grok Build",
+    description: "IA de code de xAI",
+    min: "0.0.1",
+    homepage: "https://x.ai/cli",
+    login: "grok login",
+    recipes: [
+      {
+        id: "script",
+        label: "installeur officiel",
+        command:
+          'powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://x.ai/cli/unified/install.ps1 | iex"',
+        available: true,
+        needs: null,
+        elevated: false,
+      },
+    ],
+  },
   node: {
     name: "Node.js",
     description: "Prérequis des installations npm",
@@ -168,6 +211,9 @@ const AI_TOOLS: [ToolId, AiId, keyof AppSettings["ai"]][] = [
   ["claude", "claude-code", "claudeCode"],
   ["codex", "codex", "codex"],
   ["opencode", "opencode", "opencode"],
+  ["agy", "antigravity", "antigravity"],
+  ["copilot", "copilot", "copilot"],
+  ["grok", "grok", "grok"],
 ];
 
 function status(id: ToolId): ToolStatus {
@@ -197,9 +243,10 @@ function requesters(
   for (const [tool, ai, key] of AI_TOOLS) {
     const isDefault = settings.defaultAi === ai;
     if (isDefault || (machine[tool].path && settings.ai[key].enabled))
-      add(tool, { kind: "ai", id: "ai", name: "IA de code", optional: !isDefault });
+      // Aucune IA n'est obligatoire (comme côté Rust) ; la par défaut est listée même absente.
+      add(tool, { kind: "ai", id: "ai", name: "IA de code", optional: true });
   }
-  for (const tool of ["codex", "opencode"] as ToolId[]) {
+  for (const tool of ["codex", "opencode", "copilot"] as ToolId[]) {
     if (map[tool] && !machine[tool].path && !machine.node.path)
       add("node", {
         kind: "tool",
@@ -285,6 +332,9 @@ const INSTALLED_VERSION: Record<ToolId, string> = {
   claude: "2.4.1",
   codex: "0.48.0",
   opencode: "0.15.8",
+  agy: "1.6.2",
+  copilot: "1.0.4",
+  grok: "0.3.1",
   node: "22.11.0",
 };
 

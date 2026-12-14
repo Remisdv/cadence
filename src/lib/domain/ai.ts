@@ -5,9 +5,19 @@ export const aiLabels: Record<AiId, { name: string }> = {
   "claude-code": { name: "Claude Code" },
   codex: { name: "Codex CLI" },
   opencode: { name: "OpenCode" },
+  antigravity: { name: "Antigravity CLI" },
+  copilot: { name: "Copilot CLI" },
+  grok: { name: "Grok Build" },
 };
 
-export const aiOrder: AiId[] = ["claude-code", "codex", "opencode"];
+export const aiOrder: AiId[] = [
+  "claude-code",
+  "codex",
+  "opencode",
+  "antigravity",
+  "copilot",
+  "grok",
+];
 
 /**
  * État de l'IA par défaut montré dans le rail, lu dans le même rapport d'outils que l'onboarding

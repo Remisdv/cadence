@@ -13,18 +13,15 @@ Ce guide suit un premier usage de Cadence, de l'installation aux plugins. Prése
 
 ## 1. Installer
 
-Téléchargez l'installeur de votre système sur la page des
-[releases](https://github.com/RemiSDV/cadence/releases/latest) :
+Cadence fonctionne sous **Windows 10 / 11**. Téléchargez `Cadence_<version>_x64-setup.exe` sur la
+page des [releases](https://github.com/RemiSDV/cadence/releases/latest) et lancez-le. Les mises à
+jour suivantes s'installent depuis l'app (Réglages › Général › À propos).
 
-- **Windows** : lancez `Cadence_<version>_x64-setup.exe`. Les mises à jour suivantes s'installent
-  depuis l'app (Réglages › Général › À propos).
-- **Linux** : `.deb` (Debian, Ubuntu), `.rpm` (Fedora, openSUSE) ou `.AppImage` (toutes
-  distributions, rendez le fichier exécutable puis lancez-le). Il faut une distribution récente
-  (Ubuntu 24.04, Debian 13, Fedora 40 ou plus). Les nouvelles versions s'installent à la main.
-
-Il vous faut aussi au moins une **IA de code** installée et connectée à votre compte :
-[Claude Code](https://docs.anthropic.com/fr/docs/claude-code), Codex CLI ou OpenCode. Si elle
-manque, Cadence propose de l'installer au premier lancement.
+Pour le chat et les boutons d'IA, connectez une **IA de code** à votre compte :
+[Claude Code](https://docs.anthropic.com/fr/docs/claude-code), Codex CLI, OpenCode, Antigravity
+CLI, GitHub Copilot CLI ou Grok Build. Aucune
+n'est obligatoire : Cadence s'utilise sans, et propose de les installer et de les connecter au
+premier lancement ou plus tard (Réglages › IA de code).
 
 ## 2. Premier lancement
 
@@ -33,7 +30,8 @@ manque, Cadence propose de l'installer au premier lancement.
 Un parcours en cinq étapes (environ 4 minutes) prépare l'app. Tout reste modifiable ensuite dans
 les réglages.
 
-1. **IA de code** : Cadence cherche Claude Code, Codex CLI et OpenCode, vérifie qu'ils sont
+1. **IA de code** : Cadence cherche Claude Code, Codex CLI, OpenCode, Antigravity CLI, GitHub
+   Copilot CLI et Grok Build, vérifie qu'ils sont
    connectés à votre compte et propose d'installer ceux qui manquent (la commande exacte est
    affichée avant d'être lancée). Choisissez l'**IA par défaut** : elle répond dans le chat et
    exécute les boutons d'action. « Lancer le test » ouvre une courte session pour vérifier que tout
@@ -105,10 +103,6 @@ En haut du catalogue :
 Le mode d'emploi de chaque plugin officiel (Gestion de projet, Documents, Exemple) est dans le
 [guide des plugins](https://github.com/RemiSDV/cadence-plugins/blob/main/docs/utilisation.md).
 
-> **Linux** : les plugins Gestion de projet et Documents ne sont pas encore publiés pour Linux :
-> le catalogue les marque « Incompatible ». Le guide des plugins explique comment les installer en
-> attendant.
-
 ## 6. Connecter GitHub
 
 Les plugins qui travaillent sur GitHub (Gestion de projet) utilisent la connexion de Cadence :
@@ -120,9 +114,9 @@ Cadence propose, selon ce qui est installé sur votre machine :
 - **un code d'appairage** à saisir sur github.com/login/device ;
 - **un jeton personnel** collé dans l'app.
 
-Le jeton est rangé dans le trousseau du système (Gestionnaire d'identifiants Windows, Secret
-Service sous Linux) : il n'est jamais affiché ni écrit sur disque. Ensuite, chaque plugin a sa
-liste de **dépôts suivis** (« Choisir des dépôts »).
+Le jeton est rangé dans le Gestionnaire d'identifiants Windows : il n'est jamais affiché ni écrit
+sur disque. Ensuite, chaque plugin travaille dans un **dépôt actif**, choisi parmi vos dépôts
+GitHub (ou créé) depuis le sélecteur en haut de sa barre.
 
 ## 7. Réglages
 

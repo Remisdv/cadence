@@ -279,6 +279,8 @@ fn requesters(
             );
         }
     }
+    // IA de code : aucune n'est obligatoire (Cadence s'utilise sans IA, les boutons d'IA disent
+    // alors comment en connecter une) ; l'IA par défaut est listée même absente.
     for tool in ToolId::ALL {
         let Some(ai) = tool.ai() else { continue };
         let is_default = settings.default_ai == Some(ai);
@@ -291,7 +293,7 @@ fn requesters(
                     kind: ToolRequesterKind::Ai,
                     id: "ai".into(),
                     name: "IA de code".into(),
-                    optional: !is_default,
+                    optional: true,
                 },
             );
         }
@@ -351,25 +353,28 @@ impl ToolService {
 
     async fn detect_all(settings: &AppSettings) -> Detected {
         let os = Os::current();
-        let probes = ToolId::ALL.map(|tool| {
-            let configured = configured_path(settings, tool);
-            async move { (tool, probe(tool, configured.as_deref()).await) }
-        });
-        let [a, b, c, d, e, f] = probes;
-        let (platform, managers, a, b, c, d, e, f) = tokio::join!(
-            detect::platform_label(),
-            detect::managers(os),
-            a,
-            b,
-            c,
-            d,
-            e,
-            f
-        );
+        // Une détection par outil, en parallèle.
+        let probes: Vec<_> = ToolId::ALL
+            .into_iter()
+            .map(|tool| {
+                let configured = configured_path(settings, tool);
+                tokio::spawn(async move { (tool, probe(tool, configured.as_deref()).await) })
+            })
+            .collect();
+        let (platform, managers) = tokio::join!(detect::platform_label(), detect::managers(os));
+        let mut found = BTreeMap::new();
+        for handle in probes {
+            match handle.await {
+                Ok((tool, probe)) => {
+                    found.insert(tool, probe);
+                }
+                Err(err) => tracing::warn!(%err, "détection d'un outil interrompue"),
+            }
+        }
         Detected {
             platform,
             managers,
-            probes: [a, b, c, d, e, f].into_iter().collect(),
+            probes: found,
         }
     }
 
@@ -705,13 +710,14 @@ mod tests {
     }
 
     #[test]
-    fn default_ai_is_required_and_others_found_are_optional() {
+    fn no_ai_is_required_and_the_default_is_listed() {
         let settings = AppSettings {
             default_ai: Some(AiId::ClaudeCode),
             ..AppSettings::default()
         };
         let map = requesters(&settings, &[], &found(&[ToolId::Codex]), &[], Os::Linux);
-        assert!(!map[&ToolId::Claude][0].optional);
+        // L'IA par défaut est listée même absente, mais ne bloque jamais l'onboarding.
+        assert!(map[&ToolId::Claude][0].optional);
         assert!(map[&ToolId::Codex][0].optional);
         assert!(!map.contains_key(&ToolId::Opencode));
     }
@@ -726,7 +732,8 @@ mod tests {
         let node = &map[&ToolId::Node];
         assert_eq!(node[0].kind, ToolRequesterKind::Tool);
         assert_eq!(node[0].id, "codex");
-        assert!(!node[0].optional);
+        // Node.js n'est requis que si l'outil qui le demande l'est : une IA ne l'est jamais.
+        assert!(node[0].optional);
 
         // Codex déjà là : Node.js n'est plus demandé.
         let map = requesters(&settings, &[], &found(&[ToolId::Codex]), &[], Os::Linux);

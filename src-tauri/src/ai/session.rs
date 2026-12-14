@@ -8,6 +8,7 @@ use secrecy::SecretString;
 use tokio::sync::mpsc;
 
 use super::{
+    acp::AcpSession,
     claude_code::{ClaudeLaunch, ClaudeSession, Permissions, SessionMode},
     codex::CodexSession,
     events::{AiEvent, ApprovalDecision, QuestionAnswer},
@@ -17,7 +18,7 @@ use super::{
 };
 use crate::{app_settings::AiId, error::AppResult};
 
-/// Lancement d'une session, commun aux trois CLI.
+/// Lancement d'une session, commun à toutes les CLI.
 pub struct AiLaunch {
     pub ai: AiId,
     pub cli: PathBuf,
@@ -41,11 +42,13 @@ pub struct AiLaunch {
     pub granted: Option<DirGrants>,
 }
 
-/// Session vivante d'une des trois CLI.
+/// Session vivante d'une CLI.
 pub enum AiSession {
     Claude(ClaudeSession),
     Codex(CodexSession),
     Opencode(OpencodeSession),
+    /// Antigravity CLI, GitHub Copilot CLI, Grok Build (Agent Client Protocol).
+    Acp(AcpSession),
 }
 
 macro_rules! each {
@@ -54,6 +57,7 @@ macro_rules! each {
             AiSession::Claude($s) => $body,
             AiSession::Codex($s) => $body,
             AiSession::Opencode($s) => $body,
+            AiSession::Acp($s) => $body,
         }
     };
 }
@@ -80,6 +84,7 @@ impl AiSession {
             )?),
             AiId::Codex => AiSession::Codex(CodexSession::start(launch, events).await?),
             AiId::Opencode => AiSession::Opencode(OpencodeSession::start(launch, events).await?),
+            AiId::Antigravity | AiId::Copilot | AiId::Grok => AiSession::Acp(AcpSession::start(launch, events).await?),
         })
     }
 

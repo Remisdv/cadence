@@ -9,7 +9,9 @@ use crate::{
     ai::{
         claude_code::Permissions,
         events::{ApprovalDecision, QuestionAnswer},
+        models::AiModels,
     },
+    app_settings::AiId,
     chat::{
         ChatSendInput, ChatSendResult, ChatService,
         conversations::{ConversationDetail, ConversationInfo},
@@ -60,8 +62,18 @@ pub async fn chat_session_get(state: State<'_, AppState>, id: String) -> AppResu
 pub async fn chat_send(state: State<'_, AppState>, mut input: ChatSendInput) -> AppResult<ChatSendResult> {
     if input.session.is_none() && input.ai.is_none() {
         input.ai = state.settings.get().default_ai;
+        if input.ai.is_none() {
+            return Err(AppError::Validation(crate::commands::actions::NO_AI.into()));
+        }
     }
     chat(&state)?.send(input).await
+}
+
+/// Modèles proposés pour une IA (sélecteur du composeur), lus auprès de sa CLI et gardés une
+/// heure ; `refresh` relit. Liste de repli, avec une note, si l'outil ne répond pas.
+#[tauri::command]
+pub async fn chat_models(state: State<'_, AppState>, ai: AiId, refresh: Option<bool>) -> AppResult<AiModels> {
+    Ok(chat(&state)?.models(ai, refresh.unwrap_or(false)).await)
 }
 
 /// Répond aux questions à choix de l'IA (Claude Code, Codex, OpenCode) : une entrée par

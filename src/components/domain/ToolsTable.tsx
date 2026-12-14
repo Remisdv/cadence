@@ -139,7 +139,7 @@ function ToolRow({
   const recipe = preferredRecipe(tool);
   const blockedByNode = recipe?.needs === "node" && !recipe.available;
   const [copied, setCopied] = useState(false);
-  const request = requestLabel(tool);
+  const request = requestLabel(tool, useAppSettings().data?.defaultAi ?? null);
   const subtitle = settingsView ? (
     tool.path ? (
       <span className="mono text-tiny text-tx2">{shortPath(tool.path)}</span>
@@ -213,16 +213,28 @@ function ToolRow({
             </Button>
           ) : missing ? (
             <>
-              <Button
-                variant="primary"
-                size="compact"
-                icon="download"
-                disabled={!recipe || blockedByNode}
-                title={blockedByNode ? "Installez d'abord Node.js" : undefined}
-                onClick={onInstall}
-              >
-                {tool.status === "outdated" ? "Mettre à jour" : "Installer"}
-              </Button>
+              {recipe ? (
+                <Button
+                  variant="primary"
+                  size="compact"
+                  icon="download"
+                  disabled={blockedByNode}
+                  title={blockedByNode ? "Installez d'abord Node.js" : undefined}
+                  onClick={onInstall}
+                >
+                  {tool.status === "outdated" ? "Mettre à jour" : "Installer"}
+                </Button>
+              ) : (
+                // Pas de recette vérifiée (Antigravity) : la page officielle de l'outil.
+                <Button
+                  size="compact"
+                  icon="external"
+                  title={tool.homepage}
+                  onClick={() => void openExternal(tool.homepage)}
+                >
+                  Page officielle
+                </Button>
+              )}
               {!tool.required && !settingsView && (
                 <Button variant="quiet" size="compact" onClick={() => onIgnore(true)}>
                   Ignorer

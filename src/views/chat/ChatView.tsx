@@ -6,6 +6,10 @@
  * Le composeur porte le mode de la conversation (Demander, Édition auto, Auto), mémorisé avec
  * elle ; l'en-tête, l'interrupteur « Commandes » (préférence gardée dans `stores/ui`).
  *
+ * L'IA se choisit à la création de la conversation ; son modèle, à chaque message (à côté de
+ * l'IA, « Par défaut » = celui de la CLI) : le dernier choix reste celui de la conversation, et
+ * chaque tour du fil affiche le modèle qui l'a fait.
+ *
  * Comme dans Claude Code, le composeur porte aussi le contexte : le plugin de la conversation
  * (sa catégorie dans la colonne, fixé à la création) et, pour un plugin du service Dépôts, les
  * dépôts ouverts à l'IA — par défaut le dépôt actif du plugin, plusieurs possibles, modifiables
@@ -25,7 +29,11 @@ import { Icon } from "@/components/icons/Icon";
 import { cn } from "@/lib/cn";
 import { ChatThread } from "@/components/domain/ChatThread";
 import { ChatModeMenu } from "@/components/domain/ChatModeMenu";
-import { ChatPluginMenu, ChatReposMenu } from "@/components/domain/ChatContextMenus";
+import {
+  ChatModelMenu,
+  ChatPluginMenu,
+  ChatReposMenu,
+} from "@/components/domain/ChatContextMenus";
 import { PluginTile } from "@/components/domain/PluginTile";
 import { Button } from "@/components/ui/Button";
 import {
@@ -68,11 +76,13 @@ import {
   useAppStatus,
   useAnswerChat,
   useApproveChat,
+  useChatModels,
   useChatThread,
   useDeleteChat,
   useInterruptChat,
   usePluginStatus,
   usePlugins,
+  useRefreshChatModels,
   useRenameChat,
   useSendChat,
   useSetChatPermissions,
@@ -156,6 +166,25 @@ export default function ChatView({ view }: ViewProps<"chat">) {
   });
   const aiId = session?.ai ?? picked ?? settings?.defaultAi ?? available[0] ?? null;
   const ai = aiId ? aiLabels[aiId].name : null;
+
+  /**
+   * Modèle choisi dans le composeur (`null` = « Par défaut ») ; `undefined` tant qu'on n'y a
+   * pas touché : celui de la conversation. Envoyé avec chaque message.
+   */
+  const [pickedModel, setPickedModel] = useState<string | null | undefined>(undefined);
+  const previousSession = useRef(sessionId);
+  useEffect(() => {
+    // Une conversation qui vient d'être créée garde le choix fait avant son premier message.
+    if (previousSession.current !== null || sessionId === null) setPickedModel(undefined);
+    previousSession.current = sessionId;
+  }, [sessionId]);
+  const models = useChatModels(aiId);
+  const refreshModels = useRefreshChatModels();
+  const model = pickedModel !== undefined ? pickedModel : (session?.chosenModel ?? null);
+  const onPickAi = (next: AiId) => {
+    setPicked(next);
+    setPickedModel(undefined);
+  };
   const running = session?.state === "running" || session?.state === "waiting-approval";
   const n = plugins.length;
   // Conversation de groupe (un sprint) : puce du groupe et retour à la vue du plugin.
@@ -173,6 +202,7 @@ export default function ChatView({ view }: ViewProps<"chat">) {
       ...(sessionId ? {} : { permissions: pickedMode }),
       ...(!sessionId && pickedPlugin ? { plugin: pickedPlugin } : {}),
       ...(!sessionId && repos.length > 0 ? { repos } : {}),
+      model: model ?? "",
     });
     if (id !== sessionId) replace({ id: "chat", session: id });
   };
@@ -295,7 +325,19 @@ export default function ChatView({ view }: ViewProps<"chat">) {
           <Composer
             ai={aiId}
             choices={sessionId ? [] : available}
-            onPick={setPicked}
+            onPick={onPickAi}
+            modelMenu={
+              aiId && ai ? (
+                <ChatModelMenu
+                  ai={ai}
+                  value={model}
+                  models={models.data}
+                  loading={models.isPending || refreshModels.isPending}
+                  onChange={setPickedModel}
+                  onRefresh={() => refreshModels.mutate(aiId)}
+                />
+              ) : null
+            }
             mode={mode}
             onMode={onMode}
             running={running}
@@ -552,9 +594,12 @@ function Composer({
   plugins,
   waitingReply = false,
   context,
+  modelMenu,
 }: {
   /** Plugin et dépôts de la conversation (menus à droite de l'IA). */
   context?: ReactNode;
+  /** Modèle de l'IA (menu juste après elle), modifiable à chaque message. */
+  modelMenu?: ReactNode;
   ai: AiId | null;
   /** IA proposées pour une nouvelle conversation ; vide = IA fixée (conversation existante). */
   choices: AiId[];
@@ -705,6 +750,7 @@ function Composer({
                 <AiChip ai={aiId} />
               </span>
             )}
+            {modelMenu}
             {context}
             <ChatModeMenu value={mode} onChange={onMode} running={running} />
             {withSkills.length > 0 && (

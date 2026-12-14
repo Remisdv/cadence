@@ -5,7 +5,17 @@ import type { ChatMode } from "./ChatMode";
 import type { ChatPermissions } from "./ChatPermissions";
 import type { ChatState } from "./ChatState";
 
-export type ChatSessionRow = { id: string, title: string, ai: AiId, model: string | null, 
+export type ChatSessionRow = { id: string, title: string, ai: AiId, 
+/**
+ * Modèle annoncé par la CLI au dernier lancement (« claude-opus-5 ») ; `None` tant qu'elle
+ * n'a rien dit, ou quand elle ne le dit pas (OpenCode sur son modèle par défaut).
+ */
+model: string | null, 
+/**
+ * Modèle choisi dans le composeur (dernier choix), passé à la CLI à chaque lancement ;
+ * `None` = « Par défaut » (celui de la CLI).
+ */
+chosenModel: string | null, 
 /**
  * `user`, ou `action:<plugin>/<action>`.
  */

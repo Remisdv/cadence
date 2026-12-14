@@ -1,7 +1,7 @@
 # Intégration continue : front (types, tests, build) et cœur Rust (clippy, tests) sur chaque
-# push vers main et chaque pull request. Linux seulement, pour économiser les minutes GitHub
-# Actions (macOS compte 10×, Windows 2×) : Windows et macOS se vérifient en local
-# (`pnpm test:rust`). Aucun secret n'est utilisé ici.
+# push vers main et chaque pull request, sous Linux seulement. Cadence est Windows only, mais
+# aucun build Windows ne passe par GitHub Actions : Windows se construit et se teste sur la
+# machine du mainteneur (`pnpm test:rust`, `pnpm tauri build`). Aucun secret n'est utilisé ici.
 name: CI
 
 on:
@@ -83,6 +83,5 @@ jobs:
 
       # Les tests régénèrent `src/lib/bindings` (ts-rs) : un écart veut dire `pnpm bindings` oublié.
       - name: Types TS générés à jour
-        if: runner.os == 'Linux'
         shell: bash
-        run: git diff --exit-code -- src/lib/bindings
+        run: git diff --ignore-cr-at-eol --exit-code -- src/lib/bindings

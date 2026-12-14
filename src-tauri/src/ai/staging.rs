@@ -152,6 +152,26 @@ impl SessionFiles {
     }
 }
 
+/// Skills copiés dans le dossier de travail d'une session ACP (relatif à son `cwd`) : ACP n'a pas
+/// de mécanisme de skill, le prompt d'une action dit à l'IA de lire `<ici>/<nom>/SKILL.md`, un
+/// fichier de son dossier de travail (lisible sans demande d'accès).
+pub const WORKDIR_SKILLS: &str = ".cadence/skills";
+
+/// Recopie les skills de la session dans `<cwd>/.cadence/skills` (remplace la copie d'un
+/// lancement précédent). Le dossier de travail est celui de Cadence, jamais un dépôt.
+pub fn copy_skills_to_workdir(files: &SessionFiles, cwd: &Path) -> std::io::Result<PathBuf> {
+    let target = WORKDIR_SKILLS.split('/').fold(cwd.to_path_buf(), |dir, part| dir.join(part));
+    if target.exists() {
+        fs::remove_dir_all(&target)?;
+    }
+    fs::create_dir_all(&target)?;
+    let source = files.skills_root();
+    if source.is_dir() {
+        copy_dir(&source, &target)?;
+    }
+    Ok(target)
+}
+
 /// Surcharges de configuration d'un fil Codex (`thread/start.config`) : la passerelle, jeton lu
 /// dans `CADENCE_MCP_TOKEN`, et l'accord des outils (recette du 21/10, N12). Hors « Demander »
 /// (`ask_tools` faux), tous les outils sont pré-approuvés (`approve`) : Codex refuserait en fond.
@@ -347,6 +367,14 @@ mod tests {
         let rules = &opencode["permission"]["external_directory"];
         assert_eq!(rules["*"], "ask");
         assert_eq!(rules["/repos/.worktrees/me/app/issue-42/**"], "allow");
+
+        // ACP : copie dans le dossier de travail, remplacée au lancement suivant.
+        let cwd = root.join("work");
+        let copied = copy_skills_to_workdir(&files, &cwd).unwrap();
+        assert!(copied.join("documents-resumer").join("SKILL.md").is_file());
+        fs::write(copied.join("ancien.md"), "reste").unwrap();
+        copy_skills_to_workdir(&files, &cwd).unwrap();
+        assert!(!copied.join("ancien.md").exists(), "copie précédente remplacée");
 
         let dir = files.dir.clone();
         drop(files);

@@ -14,12 +14,14 @@
  * variante de la requête, les événements dans celle de la dernière poignée de main.
  */
 import type {
+  AiId,
   ConversationDetail,
   ConversationInfo,
   PluginSettingsView,
   PluginToolResult,
 } from "@/lib/types";
 import { CommandError } from "@/lib/ipc/errors";
+import { aiOrder } from "@/lib/domain/ai";
 import {
   BridgeError,
   PROTOCOL_VERSION,
@@ -188,7 +190,7 @@ export function createBridge({ frame, api, hello }: BridgeOptions) {
     "secrets.has": (params) => api.secretHas(text(params, "id")),
     "actions.run": (params) => {
       const ai = typeof params.ai === "string" ? params.ai : null;
-      if (ai && !["claude-code", "codex", "opencode"].includes(ai))
+      if (ai && !aiOrder.includes(ai as AiId))
         throw new BridgeError("invalid_params", `IA « ${ai} » inconnue.`);
       const context =
         params.context === undefined || params.context === null ? null : object(params.context);

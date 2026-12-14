@@ -7,6 +7,9 @@
  *   ouverte.
  * - `ChatReposMenu` : les dépôts GitHub suivis ouverts à l'IA (plusieurs possibles : un POC et
  *   le dépôt de production, par exemple). Chacun reçoit un worktree propre à la conversation.
+ * - `ChatModelMenu` : le modèle de l'IA, à côté d'elle. « Par défaut » laisse la CLI choisir ;
+ *   les modèles sont ceux que la CLI liste elle-même. Il peut changer à chaque message : la
+ *   conversation garde son fil.
  */
 import { Icon } from "@/components/icons/Icon";
 import { NeutralTile, PluginTile } from "@/components/domain/PluginTile";
@@ -20,7 +23,8 @@ import {
   MenuTrigger,
 } from "@/components/ui/Menu";
 import { reposLabel } from "@/lib/domain/chat";
-import type { InstalledPluginView } from "@/lib/types";
+import { defaultModelHint, modelChipLabel, modelGroups } from "@/lib/domain/models";
+import type { AiModels, InstalledPluginView } from "@/lib/types";
 
 const chipClass =
   "inline-flex h-[30px] max-w-[260px] shrink-0 items-center gap-1.5 rounded-control border border-line pr-[7px] pl-1.5 text-body-sm text-tx2 hover:border-line2 hover:text-tx disabled:opacity-50 disabled:hover:border-line";
@@ -188,6 +192,114 @@ export function ChatReposMenu({
           <Icon name="settings" size={14} />
           Gérer les dépôts suivis…
         </MenuItem>
+      </MenuContent>
+    </Menu>
+  );
+}
+
+export interface ChatModelMenuProps {
+  /** Nom de l'IA (« Claude Code »). */
+  ai: string;
+  /** Modèle choisi ; `null` = « Par défaut » (celui de la CLI). */
+  value: string | null;
+  /** Modèles listés par la CLI ; absent pendant la lecture. */
+  models?: AiModels;
+  loading?: boolean;
+  onChange: (model: string | null) => void;
+  /** « Actualiser la liste » : relit les modèles auprès de la CLI. */
+  onRefresh?: () => void;
+  disabled?: boolean;
+}
+
+export function ChatModelMenu({
+  ai,
+  value,
+  models,
+  loading,
+  onChange,
+  onRefresh,
+  disabled,
+}: ChatModelMenuProps) {
+  const label = modelChipLabel(models, value);
+  const hint = defaultModelHint(models);
+  const list = models?.models ?? [];
+  // Un choix qui n'est plus listé reste visible, pour pouvoir le garder ou en changer.
+  const missing = value !== null && !list.some((m) => m.id === value);
+  const check = (on: boolean) =>
+    on ? <Icon name="check" size={13} className="ml-auto shrink-0 text-clay" /> : null;
+  return (
+    <Menu>
+      <MenuTrigger asChild disabled={disabled}>
+        <button
+          type="button"
+          aria-label={`Modèle de ${ai} : ${label}`}
+          title={`Modèle de ${ai} pour ce message et les suivants ; en changer garde le fil de la conversation`}
+          className={chipClass}
+        >
+          <Icon
+            name="bolt"
+            size={14}
+            className={value ? "shrink-0 text-clay" : "shrink-0 text-tx3"}
+          />
+          <span className="truncate">{label}</span>
+          <Icon name="chevronDown" size={13} className="shrink-0 text-tx3" />
+        </button>
+      </MenuTrigger>
+      <MenuContent className="max-h-[380px] w-[320px] overflow-y-auto">
+        <MenuLabel>Modèle de {ai}</MenuLabel>
+        <MenuItem onSelect={() => onChange(null)}>
+          <span className="min-w-0 grow truncate">
+            Par défaut
+            <span className="text-tx3">{hint ? ` · ${hint}` : ` · celui de ${ai}`}</span>
+          </span>
+          {check(value === null)}
+        </MenuItem>
+        {modelGroups(list).map((group) => (
+          <div key={group.title ?? "modeles"}>
+            <MenuSeparator />
+            {group.title && <MenuLabel>{group.title}</MenuLabel>}
+            {group.models.map((model) => (
+              <MenuItem key={model.id} onSelect={() => onChange(model.id)}>
+                <span
+                  title={model.description ? `${model.id} — ${model.description}` : model.id}
+                  className="min-w-0 grow truncate"
+                >
+                  {model.label}
+                  {model.description && !group.title && (
+                    <span className="text-tx3"> · {model.description}</span>
+                  )}
+                </span>
+                {check(model.id === value)}
+              </MenuItem>
+            ))}
+          </div>
+        ))}
+        {missing && (
+          <>
+            <MenuSeparator />
+            <MenuItem onSelect={() => onChange(value)}>
+              <span className="min-w-0 grow truncate">
+                <span className="mono text-small">{value}</span>
+                <span className="text-tx3"> · plus listé</span>
+              </span>
+              {check(true)}
+            </MenuItem>
+          </>
+        )}
+        {(loading || models?.note) && (
+          <p className="px-2.5 pt-1.5 pb-1 text-caption leading-[1.5] text-tx3">
+            {loading ? `Lecture des modèles de ${ai}…` : models?.note}
+          </p>
+        )}
+        {onRefresh && (
+          <>
+            <MenuSeparator />
+            <MenuItem onSelect={onRefresh} disabled={loading}>
+              <Icon name="refresh" size={14} />
+              Actualiser la liste
+            </MenuItem>
+          </>
+        )}
       </MenuContent>
     </Menu>
   );

@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     group_label TEXT,
     hidden INTEGER NOT NULL DEFAULT 0,
     context TEXT,
-    repos TEXT
+    repos TEXT,
+    chosen_model TEXT
 );
 CREATE TABLE IF NOT EXISTS events (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -124,7 +125,12 @@ pub struct ChatSessionRow {
     pub id: String,
     pub title: String,
     pub ai: AiId,
+    /// Modèle annoncé par la CLI au dernier lancement (« claude-opus-5 ») ; `None` tant qu'elle
+    /// n'a rien dit, ou quand elle ne le dit pas (OpenCode sur son modèle par défaut).
     pub model: Option<String>,
+    /// Modèle choisi dans le composeur (dernier choix), passé à la CLI à chaque lancement ;
+    /// `None` = « Par défaut » (celui de la CLI).
+    pub chosen_model: Option<String>,
     /// `user`, ou `action:<plugin>/<action>`.
     pub origin: String,
     pub mode: ChatMode,
@@ -216,6 +222,7 @@ impl ChatStore {
             ("hidden", "INTEGER NOT NULL DEFAULT 0"),
             ("context", "TEXT"),
             ("repos", "TEXT"),
+            ("chosen_model", "TEXT"),
         ] {
             let present: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = ?")
                 .bind(column)
@@ -233,8 +240,8 @@ impl ChatStore {
     pub async fn create(&self, session: &ChatSessionRow) -> AppResult<()> {
         sqlx::query(
             "INSERT INTO sessions (id, title, ai, model, native_id, origin, mode, permissions, state, created_at, updated_at,
-                                   group_id, group_label, hidden, context, repos)
-             VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                   group_id, group_label, hidden, context, repos, chosen_model)
+             VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&session.id)
         .bind(&session.title)
@@ -251,6 +258,7 @@ impl ChatStore {
         .bind(session.hidden)
         .bind(session.context.as_ref().map(Value::to_string))
         .bind(repos_column(&session.repos))
+        .bind(&session.chosen_model)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -262,6 +270,7 @@ impl ChatStore {
             title: row.try_get("title")?,
             ai: parse(&row.try_get::<String, _>("ai")?)?,
             model: row.try_get("model")?,
+            chosen_model: row.try_get("chosen_model")?,
             origin: row.try_get("origin")?,
             mode: parse(&row.try_get::<String, _>("mode")?)?,
             permissions: parse(&row.try_get::<String, _>("permissions")?).unwrap_or_default(),
@@ -328,8 +337,10 @@ impl ChatStore {
         Ok(sqlx::query_scalar("SELECT native_id FROM sessions WHERE id = ?").bind(id).fetch_optional(&self.pool).await?.flatten())
     }
 
+    /// Session native et modèle annoncés par la CLI à son lancement (le modèle remplace le
+    /// précédent, même absent : il suit le dernier choix).
     pub async fn set_native(&self, id: &str, native_id: &str, model: Option<&str>) -> AppResult<()> {
-        sqlx::query("UPDATE sessions SET native_id = ?, model = COALESCE(?, model) WHERE id = ?")
+        sqlx::query("UPDATE sessions SET native_id = ?, model = ? WHERE id = ?")
             .bind(native_id)
             .bind(model)
             .bind(id)
@@ -365,6 +376,13 @@ impl ChatStore {
     }
 
     /// Dépôts de la conversation ; ouverts à l'IA au tour suivant (voir `ChatService`).
+    /// Modèle choisi dans le composeur (`None` = « Par défaut »).
+    pub async fn set_chosen_model(&self, id: &str, model: Option<&str>) -> AppResult<ChatSessionRow> {
+        self.get(id).await?;
+        sqlx::query("UPDATE sessions SET chosen_model = ? WHERE id = ?").bind(model).bind(id).execute(&self.pool).await?;
+        self.get(id).await
+    }
+
     pub async fn set_repos(&self, id: &str, repos: &[String]) -> AppResult<ChatSessionRow> {
         self.get(id).await?;
         sqlx::query("UPDATE sessions SET repos = ? WHERE id = ?").bind(repos_column(repos)).bind(id).execute(&self.pool).await?;
@@ -444,6 +462,7 @@ mod tests {
             title: "Bonjour".into(),
             ai: AiId::ClaudeCode,
             model: None,
+            chosen_model: None,
             origin: "user".into(),
             mode: ChatMode::Chat,
             permissions: Permissions::Ask,
@@ -537,6 +556,12 @@ mod tests {
         store.reset_running().await.unwrap();
         let a = store.get("a").await.unwrap();
         assert_eq!((a.state, a.model.as_deref()), (ChatState::Interrupted, Some("haiku")));
+        assert_eq!(a.chosen_model, None);
+        assert_eq!(store.set_chosen_model("a", Some("sonnet")).await.unwrap().chosen_model.as_deref(), Some("sonnet"));
+        store.set_native("a", "native-1", None).await.unwrap();
+        assert_eq!(store.get("a").await.unwrap().model, None, "le modèle annoncé suit le dernier lancement");
+        assert_eq!(store.set_chosen_model("a", None).await.unwrap().chosen_model, None);
+        assert!(store.set_chosen_model("absente", None).await.is_err());
         assert_eq!(store.rename("a", "  Nouveau titre ").await.unwrap().title, "Nouveau titre");
         assert!(store.rename("a", " ").await.is_err());
         assert_eq!(store.get("a").await.unwrap().permissions, Permissions::Ask);

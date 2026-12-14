@@ -3,4 +3,4 @@
 /**
  * IA de code prise en charge (adaptateurs du plan Cadence 2, § 4).
  */
-export type AiId = "claude-code" | "codex" | "opencode";
+export type AiId = "claude-code" | "codex" | "opencode" | "antigravity" | "copilot" | "grok";

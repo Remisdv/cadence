@@ -35,7 +35,7 @@ import { NeutralTile, PluginTile } from "@/components/domain/PluginTile";
 import { SettingsForm } from "@/components/domain/SettingsForm";
 import { mockAppSettings, mockPlugins, mockSettingsSchema } from "@/lib/ipc/mock/plugins";
 import { mockToolsReport } from "@/lib/ipc/mock/tools";
-import { MOCK_QUESTIONS } from "@/lib/ipc/mock/chat";
+import { MOCK_QUESTIONS, mockModels } from "@/lib/ipc/mock/chat";
 import { AiCard } from "@/components/domain/AiCard";
 import { CommandBox } from "@/components/domain/CommandBox";
 import { ToolsTable } from "@/components/domain/ToolsTable";
@@ -66,6 +66,7 @@ import {
 import { SessionConsole } from "@/components/domain/SessionConsole";
 import { ChatThread } from "@/components/domain/ChatThread";
 import { ChatModeMenu } from "@/components/domain/ChatModeMenu";
+import { ChatModelMenu } from "@/components/domain/ChatContextMenus";
 import { ToastCard } from "@/components/ui/Toaster";
 import { buildThread } from "@/lib/domain/chat";
 import type { AiEvent, ChatPermissions } from "@/lib/types";
@@ -81,7 +82,7 @@ function ToolsGallery() {
   return (
     <div className="flex flex-col gap-4">
       <div className="grid max-w-[940px] grid-cols-3 gap-4">
-        {(["claude", "codex", "opencode"] as const).map((id) => (
+        {(["claude", "codex", "opencode", "agy", "copilot", "grok"] as const).map((id) => (
           <AiCard
             key={id}
             tool={tool(id)}
@@ -145,6 +146,7 @@ const swatches = [
 export default function DesignSystemView() {
   const [switchOn, setSwitchOn] = useState(true);
   const [chatMode, setChatMode] = useState<ChatPermissions>("ask");
+  const [chatModel, setChatModel] = useState<string | null>(null);
   const [next, setNext] = useState("0.1.3");
   const [carry, setCarry] = useState("move");
   const [tab, setTab] = useState("scope");
@@ -310,9 +312,22 @@ export default function DesignSystemView() {
           </Card>
         </Section>
 
-        <Section title="Chat : mode de la conversation, commandes masquées (résumé repliable)">
+        <Section title="Chat : modèle, mode de la conversation, commandes masquées (résumé repliable)">
           <div className="flex flex-col gap-3">
             <div className="flex items-center gap-2">
+              <ChatModelMenu
+                ai="Claude Code"
+                value={chatModel}
+                models={mockModels("claude-code")}
+                onChange={setChatModel}
+                onRefresh={() => {}}
+              />
+              <ChatModelMenu
+                ai="OpenCode"
+                value="openai/gpt-5.2"
+                models={mockModels("opencode")}
+                onChange={() => {}}
+              />
               <ChatModeMenu value={chatMode} onChange={setChatMode} />
               <ChatModeMenu value="full" onChange={() => {}} running />
             </div>

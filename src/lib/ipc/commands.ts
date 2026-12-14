@@ -7,6 +7,7 @@ import type {
   ActionRunInput,
   ActionRunResult,
   AiId,
+  AiModels,
   AppSettings,
   AppSettingsPatch,
   AppStatus,
@@ -141,6 +142,8 @@ export interface Commands {
   /** Pont de l'iframe (`conversations.get`, `.open`) : sans sorties d'outils ; un autre plugin : introuvable. */
   plugin_conversation_get: { args: { plugin: string; id: string }; result: ConversationDetail };
   chat_send: { args: { input: ChatSendInput }; result: ChatSendResult };
+  /** Modèles proposés pour une IA, lus auprès de sa CLI (cache d'une heure ; `refresh` relit). */
+  chat_models: { args: { ai: AiId; refresh?: boolean }; result: AiModels };
   chat_interrupt: { args: { session: string }; result: null };
   /** Réponses aux questions à choix de l'IA (Claude Code, Codex, OpenCode), une par question. */
   chat_answer: {

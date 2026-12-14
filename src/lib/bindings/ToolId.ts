@@ -3,4 +3,4 @@
 /**
  * Programme de la machine dont dépendent les IA, les services et les plugins.
  */
-export type ToolId = "git" | "gh" | "claude" | "codex" | "opencode" | "node";
+export type ToolId = "git" | "gh" | "claude" | "codex" | "opencode" | "agy" | "copilot" | "grok" | "node";

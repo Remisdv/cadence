@@ -5,7 +5,7 @@
 ![Cadence](docs/captures/accueil.png)
 
 Cadence est une application de bureau qui pilote les IA de code déjà installées sur votre machine
-(Claude Code, Codex CLI, OpenCode) et leur donne les outils des **plugins** que vous choisissez :
+(Claude Code, Codex CLI, OpenCode, Antigravity CLI, GitHub Copilot CLI, Grok Build) et leur donne les outils des **plugins** que vous choisissez :
 gestion de projet GitHub, cours et révisions, et ce que la communauté publie.
 
 - **Vos abonnements, pas de clé** : Cadence lance l'IA déjà connectée à votre compte. Aucune clé
@@ -35,12 +35,7 @@ s'installent depuis l'app.
 
 Dernière version sur la page des [releases](https://github.com/RemiSDV/cadence/releases/latest) :
 
-| Système | Fichier |
-| --- | --- |
-| Windows 10/11 | `Cadence_<version>_x64-setup.exe` |
-| Linux (Debian, Ubuntu) | `Cadence_<version>_amd64.deb` |
-| Linux (Fedora, openSUSE) | `Cadence-<version>-1.x86_64.rpm` |
-| Linux (autres) | `Cadence_<version>_amd64.AppImage` |
+Cadence fonctionne sous **Windows 10/11** : téléchargez `Cadence_<version>_x64-setup.exe`.
 
 ## Documentation
 

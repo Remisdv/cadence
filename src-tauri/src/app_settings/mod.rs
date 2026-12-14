@@ -35,10 +35,16 @@ pub enum AiId {
     ClaudeCode,
     Codex,
     Opencode,
+    /// Antigravity CLI (`agy`), pilotée par ACP (`ai::acp`).
+    Antigravity,
+    /// GitHub Copilot CLI (`copilot`), pilotée par ACP.
+    Copilot,
+    /// Grok Build (`grok`), pilotée par ACP.
+    Grok,
 }
 
 impl AiId {
-    pub const ALL: [AiId; 3] = [AiId::ClaudeCode, AiId::Codex, AiId::Opencode];
+    pub const ALL: [AiId; 6] = [AiId::ClaudeCode, AiId::Codex, AiId::Opencode, AiId::Antigravity, AiId::Copilot, AiId::Grok];
 }
 
 impl From<CliTool> for AiId {
@@ -74,6 +80,9 @@ pub struct AiSettings {
     pub claude_code: AiCliSettings,
     pub codex: AiCliSettings,
     pub opencode: AiCliSettings,
+    pub antigravity: AiCliSettings,
+    pub copilot: AiCliSettings,
+    pub grok: AiCliSettings,
 }
 
 impl AiSettings {
@@ -82,6 +91,9 @@ impl AiSettings {
             AiId::ClaudeCode => &self.claude_code,
             AiId::Codex => &self.codex,
             AiId::Opencode => &self.opencode,
+            AiId::Antigravity => &self.antigravity,
+            AiId::Copilot => &self.copilot,
+            AiId::Grok => &self.grok,
         }
     }
 
@@ -90,6 +102,9 @@ impl AiSettings {
             AiId::ClaudeCode => &mut self.claude_code,
             AiId::Codex => &mut self.codex,
             AiId::Opencode => &mut self.opencode,
+            AiId::Antigravity => &mut self.antigravity,
+            AiId::Copilot => &mut self.copilot,
+            AiId::Grok => &mut self.grok,
         }
     }
 }

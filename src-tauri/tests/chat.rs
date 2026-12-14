@@ -69,7 +69,7 @@ async fn service(dir: PathBuf, tweak: impl FnOnce(&mut ChatConfig)) -> Fixture {
 
 impl Fixture {
     async fn send(&self, session: Option<&str>, text: &str) -> String {
-        let input = ChatSendInput { session: session.map(str::to_string), text: text.into(), ai: None, attachments: None, permissions: None, plugin: None, repos: None };
+        let input = ChatSendInput { session: session.map(str::to_string), text: text.into(), ai: None, attachments: None, permissions: None, plugin: None, repos: None, model: None };
         self.chat.send(input).await.unwrap().session
     }
 
@@ -309,7 +309,7 @@ async fn closes_idle_processes_caps_them_and_deletes_conversations() {
     assert!(!f.dir.join("sessions").join(&a).exists(), "dossier de travail supprimé");
     assert!(f.chat.detail(&a).await.is_err());
     assert_eq!(f.chat.rename(&b, "Renommée").await.unwrap().title, "Renommée");
-    assert!(f.chat.send(ChatSendInput { session: None, text: "  ".into(), ai: None, attachments: None, permissions: None, plugin: None, repos: None }).await.is_err());
+    assert!(f.chat.send(ChatSendInput { session: None, text: "  ".into(), ai: None, attachments: None, permissions: None, plugin: None, repos: None, model: None }).await.is_err());
     // Sans service Dépôts, une conversation ne peut pas recevoir de dépôt (rien n'est créé).
     let before = f.chat.sessions(None, false).await.unwrap().len();
     let with_repo = ChatSendInput {
@@ -320,6 +320,7 @@ async fn closes_idle_processes_caps_them_and_deletes_conversations() {
         permissions: None,
         plugin: Some("gestion-projet".into()),
         repos: Some(vec!["o/poc".into()]),
+        model: None,
     };
     assert!(f.chat.send(with_repo).await.is_err());
     assert_eq!(f.chat.sessions(None, false).await.unwrap().len(), before, "aucune conversation créée");
@@ -331,7 +332,7 @@ async fn closes_idle_processes_caps_them_and_deletes_conversations() {
 #[tokio::test(flavor = "multi_thread")]
 async fn applies_a_new_mode_from_the_next_turn_by_resuming_the_session() {
     let f = fixture("modes", |_| {}).await;
-    let input = ChatSendInput { session: None, text: "mode".into(), ai: None, attachments: None, permissions: Some(Permissions::AutoEdit), plugin: None, repos: None };
+    let input = ChatSendInput { session: None, text: "mode".into(), ai: None, attachments: None, permissions: Some(Permissions::AutoEdit), plugin: None, repos: None, model: None };
     let id = f.chat.send(input).await.unwrap().session;
     f.wait(&id, ChatState::Idle).await;
     assert_eq!(f.replies(&id).await, ["mode : acceptEdits"], "mode choisi à la création");
@@ -364,6 +365,63 @@ async fn applies_a_new_mode_from_the_next_turn_by_resuming_the_session() {
     f.wait(&other, ChatState::Idle).await;
     assert_eq!(f.replies(&other).await, ["mode : default"]);
     assert!(f.chat.set_permissions("absente", Permissions::Full).await.is_err());
+    f.chat.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn changes_the_model_per_message_by_resuming_the_session() {
+    let f = fixture("models", |_| {}).await;
+    let send = |session: Option<&str>, model: Option<&str>| ChatSendInput {
+        session: session.map(str::to_string),
+        text: "modèle".into(),
+        ai: None,
+        attachments: None,
+        permissions: None,
+        plugin: None,
+        repos: None,
+        model: model.map(str::to_string),
+    };
+    let id = f.chat.send(send(None, Some("sonnet"))).await.unwrap().session;
+    f.wait(&id, ChatState::Idle).await;
+    assert_eq!(f.replies(&id).await, ["modèle : sonnet"], "modèle choisi à la création");
+    let row = f.chat.detail(&id).await.unwrap().session;
+    assert_eq!((row.chosen_model.as_deref(), row.model.as_deref()), (Some("sonnet"), Some("claude-sonnet")));
+
+    // Sans `model` : celui de la conversation, même processus.
+    f.chat.send(send(Some(&id), None)).await.unwrap();
+    f.wait(&id, ChatState::Idle).await;
+    assert_eq!(f.replies(&id).await.last().unwrap(), "modèle : sonnet", "pas de relance");
+
+    // Autre modèle : la CLI est relancée avec lui, la session native reprise (le fil continue).
+    f.chat.send(send(Some(&id), Some("opus"))).await.unwrap();
+    f.wait(&id, ChatState::Idle).await;
+    assert_eq!(f.replies(&id).await.last().unwrap(), "modèle [reprise] : opus");
+    assert_eq!(f.chat.live_count().await, 1, "l'ancien processus est fermé");
+    assert_eq!(f.chat.detail(&id).await.unwrap().session.chosen_model.as_deref(), Some("opus"));
+
+    // « Par défaut » (chaîne vide) : plus de `--model`.
+    f.chat.send(send(Some(&id), Some(""))).await.unwrap();
+    f.wait(&id, ChatState::Idle).await;
+    assert_eq!(f.replies(&id).await.last().unwrap(), "modèle [reprise] : défaut");
+    let detail = f.chat.detail(&id).await.unwrap();
+    assert_eq!((detail.session.chosen_model, detail.session.model.as_deref()), (None, Some("fake-model")));
+
+    // Chaque changement du modèle annoncé est dans l'historique, dans le tour qui l'a vu.
+    let announced: Vec<(u32, Option<String>)> = detail
+        .events
+        .iter()
+        .filter_map(|e| if let AiEvent::SessionStarted { model, .. } = &e.event { Some((e.turn, model.clone())) } else { None })
+        .collect();
+    assert_eq!(
+        announced,
+        [(1, Some("claude-sonnet".into())), (3, Some("claude-opus".into())), (4, Some("fake-model".into()))]
+    );
+
+    // Modèles proposés : découverts auprès de la CLI (`initialize`), « default » à part.
+    let models = f.chat.models(cadence_lib::app_settings::AiId::ClaudeCode, false).await;
+    assert!(models.discovered, "{:?}", models.note);
+    assert_eq!(models.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["opus", "sonnet"]);
+    assert!(models.models[0].is_default);
     f.chat.shutdown().await;
 }
 
@@ -593,7 +651,7 @@ async fn asks_choice_questions_and_returns_the_answers_even_in_auto_mode() {
     let answer = |id: &str, answers: &[&str]| QuestionAnswer { id: id.into(), answers: answers.iter().map(|s| s.to_string()).collect() };
     // « Auto » (bypassPermissions) compris : la question est posée à l'utilisateur.
     for permissions in [Permissions::Ask, Permissions::Full] {
-        let input = ChatSendInput { session: None, text: "question".into(), ai: None, attachments: None, permissions: Some(permissions), plugin: None, repos: None };
+        let input = ChatSendInput { session: None, text: "question".into(), ai: None, attachments: None, permissions: Some(permissions), plugin: None, repos: None, model: None };
         let id = f.chat.send(input).await.unwrap().session;
         f.wait(&id, ChatState::WaitingApproval).await;
         let (request, questions) = f
