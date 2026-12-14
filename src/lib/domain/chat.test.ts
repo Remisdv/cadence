@@ -326,6 +326,8 @@ describe("colonne du chat et barre du plugin (recette du 21/10)", () => {
     group: null,
     hidden: false,
     repos: [],
+    economy: true,
+    work: "auto",
     ...extra,
   });
   const sprint = { id: "gestion-projet:sprint:o/n:3", label: "Sprint 0.2.0 · o/n" };
@@ -348,19 +350,14 @@ describe("colonne du chat et barre du plugin (recette du 21/10)", () => {
     sections.map((s) => `${s.title}: ${s.rows.map((r) => r.id).join(", ")}`);
 
   it("garde les conversations de sprint hors de la liste, même en attente, sauf ouverte (R06)", () => {
-    expect(titles(chatBarSections(all, "", null))).toEqual([
-      "En fond: fond",
-      "Global: libre",
-    ]);
+    expect(titles(chatBarSections(all, "", null))).toEqual(["En fond: fond", "Global: libre"]);
     const opened = chatBarSections(all, "", "Relire et valider");
     expect(opened[0]!.attached).toBe(true);
     expect(opened[0]!.rows.map((r) => r.id)).toEqual(["Relire et valider"]);
   });
 
   it("la recherche trouve les conversations de sprint par titre ou nom du sprint (P18)", () => {
-    expect(titles(chatBarSections(all, "relire", null))).toEqual([
-      "Rattachées: Relire et valider",
-    ]);
+    expect(titles(chatBarSections(all, "relire", null))).toEqual(["Rattachées: Relire et valider"]);
     expect(chatBarSections(all, "sprint 0.2.0", null)[0]!.rows).toHaveLength(2);
     expect(chatBarSections(all, "introuvable", null)).toEqual([]);
   });
@@ -384,7 +381,12 @@ describe("colonne du chat et barre du plugin (recette du 21/10)", () => {
       "Documents: doc",
       "minuteur: ancien",
     ]);
-    expect(sections.map((s) => s.plugin)).toEqual([null, "gestion-projet", "documents", "minuteur"]);
+    expect(sections.map((s) => s.plugin)).toEqual([
+      null,
+      "gestion-projet",
+      "documents",
+      "minuteur",
+    ]);
     expect(titles(chatBarSections(rows, "doc", null, plugins))).toEqual(["Documents: doc"]);
   });
 

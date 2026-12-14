@@ -40,6 +40,7 @@ import {
   listMockChats,
   allowPendingApprovals,
   chooseMockModel,
+  mockUsage,
   mockActionGroup,
   mockChats,
   mockContexts,
@@ -336,6 +337,7 @@ const handlers: Handlers = {
       next.catalogUrl = url || null;
     }
     if (patch.pluginAutoUpdate !== undefined) next.pluginAutoUpdate = patch.pluginAutoUpdate;
+    if (patch.tokenSaving) next.tokenSaving = { ...patch.tokenSaving };
     if (patch.devPlugins !== undefined)
       next.devPlugins = [...new Set(patch.devPlugins.map((d) => d.trim()).filter(Boolean))];
     for (const [plugin, repos] of Object.entries(patch.trackedRepos ?? {})) {
@@ -608,6 +610,14 @@ const handlers: Handlers = {
     return { session: id };
   },
   chat_models: ({ ai }) => mockModels(ai),
+  attachment_save: ({ name, mime }) => {
+    if (!mime.startsWith("image/"))
+      fail("attachment_save", `« ${mime} » n'est pas une image prise en charge.`);
+    const ext = mime === "image/jpeg" ? "jpg" : (mime.split("/")[1] ?? "png").replace("+xml", "");
+    const stem = !name || /^image\.\w+$/i.test(name) ? "image-collee" : name.replace(/\.\w+$/, "");
+    return `C:\\Temp\\cadence-images-collees\\${Date.now()}\\${stem}.${ext}`;
+  },
+  chat_attach: ({ files }) => files.map((f) => `pieces-jointes/${f.split(/[\\/]/).pop()}`),
   chat_interrupt: ({ session }) => {
     const chat = state.chats.get(session);
     if (chat?.session.state !== "running")
@@ -686,6 +696,13 @@ const handlers: Handlers = {
       fail("chat_set_repos", `Conversation « ${session} » introuvable.`);
     return openChatRepos(session, chatRepos("chat_set_repos", repos));
   },
+  chat_set_saving: ({ session, economy, work }) => {
+    const chat = state.chats.get(session);
+    if (!chat) fail("chat_set_saving", `Conversation « ${session} » introuvable.`);
+    chat.session = { ...chat.session, economy, work };
+    return chat.session;
+  },
+  ai_usage: ({ ai }) => mockUsage(ai),
   chat_session_delete: ({ id }) => {
     if (!state.chats.delete(id)) fail("chat_session_delete", `Conversation « ${id} » introuvable.`);
     return null;

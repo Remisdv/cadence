@@ -13,6 +13,8 @@ use std::{collections::HashMap, sync::Mutex};
 
 use base64::Engine;
 use rmcp::model::Tool;
+
+pub use crate::ai::saving::GatewaySaving;
 use secrecy::{ExposeSecret, SecretString};
 use sha2::{Digest, Sha256};
 
@@ -28,6 +30,8 @@ pub struct SessionScope {
     pub session: String,
     /// Exécution de fond (`cadence__run_report` s'y rattache par défaut).
     pub run: Option<String>,
+    /// Économie de tokens de la session : résultats compacts, code mode (« Petit token »).
+    pub saving: GatewaySaving,
 }
 
 /// Jetons en cours de validité.
@@ -153,9 +157,9 @@ mod tests {
     #[test]
     fn issues_resolves_and_revokes_tokens() {
         let tokens = Tokens::default();
-        let scope = SessionScope { session: "chat-1".into(), run: None };
+        let scope = SessionScope { session: "chat-1".into(), run: None, saving: Default::default() };
         let token = tokens.issue(scope.clone());
-        let other = tokens.issue(SessionScope { session: "run-2".into(), run: Some("run-2".into()) });
+        let other = tokens.issue(SessionScope { session: "run-2".into(), run: Some("run-2".into()), saving: Default::default() });
         assert_eq!(token.expose_secret().len(), 43, "32 octets en base64url");
         assert_eq!(tokens.resolve(&Tokens::header(&token)), Some(scope));
         assert_eq!(tokens.resolve(token.expose_secret()), None, "sans « Bearer »");

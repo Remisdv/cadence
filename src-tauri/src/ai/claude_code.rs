@@ -99,6 +99,8 @@ pub struct ClaudeLaunch {
     pub add_dirs: Vec<PathBuf>,
     /// Worktrees ouverts depuis le lancement, accordés d'office pendant le tour.
     pub granted: Option<DirGrants>,
+    /// Économie de tokens : `--effort`, sous-agents et compactage (variables d'environnement).
+    pub saving: super::saving::LaunchSaving,
 }
 
 /// Outils pré-autorisés (`--allowedTools`) : tout le serveur de la passerelle, sauf en
@@ -159,6 +161,7 @@ pub fn args(launch: &ClaudeLaunch) -> Vec<OsString> {
     for dir in &launch.add_dirs {
         path("--add-dir", dir, &mut args);
     }
+    args.extend(launch.saving.claude_args().into_iter().map(OsString::from));
     args
 }
 
@@ -204,6 +207,7 @@ impl ClaudeSession {
             .args(args(&launch))
             .current_dir(&launch.cwd)
             .env_remove("ANTHROPIC_API_KEY")
+            .envs(launch.saving.claude_env())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -423,6 +427,7 @@ mod tests {
             permissions,
             add_dirs: Vec::new(),
             granted: None,
+            saving: Default::default(),
         }
     }
 

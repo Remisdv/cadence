@@ -13,7 +13,7 @@
  * se lisent en entier, coupées n'importe où, une fois la carte dépliée ; les sorties défilent
  * dans leur cadre ; textes et chemins se coupent au besoin (`wrap-anywhere`).
  */
-import { useState, type ReactNode } from "react";
+import { useState, type ClipboardEvent, type ReactNode } from "react";
 import { Icon } from "@/components/icons/Icon";
 import { Markdown } from "@/components/domain/Markdown";
 import { Badge } from "@/components/ui/Badge";
@@ -32,6 +32,8 @@ import {
   type ChatTurn,
 } from "@/lib/domain/chat";
 import { shortModel } from "@/lib/domain/models";
+import { imageFiles, imageMention } from "@/lib/domain/pasted";
+import { turnTokensLabel } from "@/lib/domain/tokens";
 import type { AiQuestion, ApprovalDecision, QuestionAnswer } from "@/lib/types";
 
 type Item<K extends ChatItem["kind"]> = Extract<ChatItem, { kind: K }>;
@@ -48,6 +50,8 @@ export interface ChatThreadProps {
   onApprove?: (request: string, decision: ApprovalDecision) => void;
   /** Réponses aux questions à choix de l'IA, une par question ; un rejet rouvre la carte. */
   onAnswer?: (request: string, answers: QuestionAnswer[]) => void | Promise<unknown>;
+  /** Image collée dans une réponse libre : jointe à la conversation ; rend le chemin à citer. */
+  onPasteImage?: (file: File) => Promise<string>;
   /** Clic sur un lien du texte ; `true` s'il est traité (liens `cadence:`). */
   onLink?: (href: string) => boolean;
   /** Commandes, outils et fichiers montrés (défaut) ; sinon résumés par tour. */
@@ -61,6 +65,7 @@ export function ChatThread({
   running,
   onApprove,
   onAnswer,
+  onPasteImage,
   onLink,
   showCommands = true,
 }: ChatThreadProps) {
@@ -76,6 +81,7 @@ export function ChatThread({
           running={running === true && i === turns.length - 1}
           onApprove={onApprove}
           onAnswer={onAnswer}
+          onPasteImage={onPasteImage}
           onLink={onLink}
           showCommands={showCommands}
         />
@@ -91,6 +97,7 @@ function TurnView({
   running,
   onApprove,
   onAnswer,
+  onPasteImage,
   onLink,
   showCommands,
 }: {
@@ -100,6 +107,7 @@ function TurnView({
   running: boolean;
   onApprove?: ChatThreadProps["onApprove"];
   onAnswer?: ChatThreadProps["onAnswer"];
+  onPasteImage?: ChatThreadProps["onPasteImage"];
   onLink?: ChatThreadProps["onLink"];
   showCommands: boolean;
 }) {
@@ -115,6 +123,7 @@ function TurnView({
     used ? shortModel(used) : null,
     tools > 0 ? `${tools} outil${tools > 1 ? "s" : ""}` : null,
     end && end.durationMs > 0 ? formatDuration(end.durationMs) : null,
+    turnTokensLabel(end?.tokens),
   ].filter(Boolean);
   // « travaille… » tant que rien ne s'écrit et qu'aucune approbation n'attend l'utilisateur.
   const waiting =
@@ -161,6 +170,7 @@ function TurnView({
                   item={segment}
                   onApprove={onApprove}
                   onAnswer={onAnswer}
+                  onPasteImage={onPasteImage}
                   onLink={onLink}
                 />
               ),
@@ -282,11 +292,13 @@ function ReplyItem({
   item,
   onApprove,
   onAnswer,
+  onPasteImage,
   onLink,
 }: {
   item: ChatItem;
   onApprove?: ChatThreadProps["onApprove"];
   onAnswer?: ChatThreadProps["onAnswer"];
+  onPasteImage?: ChatThreadProps["onPasteImage"];
   onLink?: ChatThreadProps["onLink"];
 }) {
   switch (item.kind) {
@@ -335,7 +347,7 @@ function ReplyItem({
     case "approval":
       return <ApprovalCard item={item} onApprove={onApprove} />;
     case "question":
-      return <QuestionCard item={item} onAnswer={onAnswer} />;
+      return <QuestionCard item={item} onAnswer={onAnswer} onPasteImage={onPasteImage} />;
     case "report":
       return <ReportLine item={item} />;
     case "error":
@@ -510,12 +522,38 @@ function PlanCard({ item }: { item: Item<"plan"> }) {
 export function QuestionCard({
   item,
   onAnswer,
+  onPasteImage,
 }: {
   item: Item<"question">;
   onAnswer?: ChatThreadProps["onAnswer"];
+  onPasteImage?: ChatThreadProps["onPasteImage"];
 }) {
   const [picked, setPicked] = useState<Record<string, string[]>>({});
   const [other, setOther] = useState<Record<string, string>>({});
+  const [pasteError, setPasteError] = useState<string | null>(null);
+  /** Image collée dans « Autre réponse » : jointe à la conversation, citée dans la réponse. */
+  const pasteInto = (questionId: string, e: ClipboardEvent<HTMLInputElement>) => {
+    const images = imageFiles(e.clipboardData);
+    if (images.length === 0 || !onPasteImage) return;
+    e.preventDefault();
+    setPasteError(null);
+    void (async () => {
+      for (const image of images) {
+        try {
+          const path = await onPasteImage(image);
+          setOther((prev) => {
+            const current = (prev[questionId] ?? "").trimEnd();
+            return {
+              ...prev,
+              [questionId]: `${current}${current ? " " : ""}${imageMention(path)} `,
+            };
+          });
+        } catch (err) {
+          setPasteError(err instanceof Error ? err.message : String(err));
+        }
+      }
+    })();
+  };
   const [sent, setSent] = useState(false);
   // Close une fois répondue, ou annulée par la fin du tour (arrêt).
   const answered = item.answer !== null || item.cancelled;
@@ -629,9 +667,11 @@ export function QuestionCard({
                 <input
                   aria-label={`Autre réponse : ${question.question}`}
                   placeholder={question.options.length > 0 ? "Autre réponse…" : "Votre réponse…"}
+                  title={onPasteImage ? "Vous pouvez coller une image" : undefined}
                   value={other[question.id] ?? ""}
                   disabled={sent}
                   onChange={(e) => setOther((prev) => ({ ...prev, [question.id]: e.target.value }))}
+                  onPaste={(e) => pasteInto(question.id, e)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
@@ -645,6 +685,7 @@ export function QuestionCard({
           )}
         </fieldset>
       ))}
+      {pasteError && <p className="text-caption text-red">{pasteError}</p>}
       {!answered && (
         <div className="flex items-center justify-end gap-2">
           {!complete && (

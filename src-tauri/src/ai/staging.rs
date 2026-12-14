@@ -144,6 +144,15 @@ pub fn stage(staging_root: &Path, session: &str, gateway_url: Option<&str>, skil
     Ok(files)
 }
 
+/// Ajoute un paragraphe aux consignes de la session (`CADENCE.md`, lu par Claude Code et
+/// OpenCode).
+pub fn append_instructions(files: &SessionFiles, text: &str) -> AppResult<()> {
+    let mut current = fs::read_to_string(&files.instructions).unwrap_or_default();
+    current.push_str(text);
+    fs::write(&files.instructions, current)?;
+    Ok(())
+}
+
 impl SessionFiles {
     /// Racine des skills de la session (`<plugin>-<skill>/SKILL.md`), commune aux trois CLI :
     /// `--plugin-dir` (Claude Code), `skills/extraRoots/set` (Codex), `skills.paths` (OpenCode).

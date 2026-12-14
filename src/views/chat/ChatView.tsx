@@ -20,6 +20,8 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ClipboardEvent,
+  type DragEvent,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
@@ -29,12 +31,16 @@ import { Icon } from "@/components/icons/Icon";
 import { cn } from "@/lib/cn";
 import { ChatThread } from "@/components/domain/ChatThread";
 import { ChatModeMenu } from "@/components/domain/ChatModeMenu";
-import {
-  ChatModelMenu,
-  ChatPluginMenu,
-  ChatReposMenu,
-} from "@/components/domain/ChatContextMenus";
+import { ChatModelMenu, ChatPluginMenu, ChatReposMenu } from "@/components/domain/ChatContextMenus";
 import { PluginTile } from "@/components/domain/PluginTile";
+import { ChatSavingMenu, HeavyContextNotice, UsagePill } from "@/components/domain/ChatSaving";
+import {
+  activeSavings,
+  conversationTokens,
+  formatTokens,
+  isCodeConversation,
+  isHeavyContext,
+} from "@/lib/domain/tokens";
 import { Button } from "@/components/ui/Button";
 import {
   Dialog,
@@ -54,6 +60,7 @@ import {
   MenuTrigger,
 } from "@/components/ui/Menu";
 import { pickPaths } from "@/lib/platform";
+import { baseName, imageFiles } from "@/lib/domain/pasted";
 import { aiTileClass } from "@/components/domain/AiCard";
 import { aiLabels, aiOrder } from "@/lib/domain/ai";
 import { toolIcons, toolOfAi } from "@/lib/domain/tools";
@@ -72,9 +79,12 @@ import {
 import { useFrames } from "@/plugin-host/FramePool";
 import { defaultChatMode } from "@/lib/domain/chatModes";
 import {
+  useAiUsage,
   useAppSettings,
   useAppStatus,
   useAnswerChat,
+  useAttachToChat,
+  useSaveImage,
   useApproveChat,
   useChatModels,
   useChatThread,
@@ -87,12 +97,14 @@ import {
   useSendChat,
   useSetChatPermissions,
   useSetChatRepos,
+  useSetChatSaving,
   useTools,
 } from "@/lib/query/queries";
 import type {
   AiId,
   ChatPermissions,
   ChatSessionRow,
+  ChatWork,
   InstalledPluginView,
   QuestionAnswer,
 } from "@/lib/types";
@@ -113,6 +125,14 @@ export default function ChatView({ view }: ViewProps<"chat">) {
   const interrupt = useInterruptChat();
   const approve = useApproveChat(sessionId ?? "");
   const answer = useAnswerChat(sessionId ?? "");
+  const saveImage = useSaveImage();
+  const attachToChat = useAttachToChat(sessionId ?? "");
+  /** Image collée dans une réponse : copiée dans le dossier de la conversation, chemin pour l'IA. */
+  const pasteImage = async (file: File) => {
+    const saved = await saveImage.mutateAsync(file);
+    const [path] = await attachToChat.mutateAsync([saved]);
+    return path ?? saved;
+  };
   const setPermissions = useSetChatPermissions();
   const [dialog, setDialog] = useState<"rename" | "delete" | null>(null);
   const showCommands = useUiStore((s) => s.showCommands);
@@ -186,6 +206,32 @@ export default function ChatView({ view }: ViewProps<"chat">) {
     setPickedModel(undefined);
   };
   const running = session?.state === "running" || session?.state === "waiting-approval";
+
+  /** Économie de tokens choisie pour une nouvelle conversation (mémorisée ensuite avec elle). */
+  const [pickedSaving, setPickedSaving] = useState<{ economy: boolean; work: ChatWork }>({
+    economy: true,
+    work: "auto",
+  });
+  useEffect(() => {
+    if (sessionId !== null) setPickedSaving({ economy: true, work: "auto" });
+  }, [sessionId]);
+  const setSaving = useSetChatSaving();
+  const economy = session?.economy ?? pickedSaving.economy;
+  const work = session?.work ?? pickedSaving.work;
+  const worktrees = sessionId ? (thread.data?.worktrees ?? []) : [];
+  const isCode = isCodeConversation(work, repos, session?.origin ?? "user", worktrees);
+  const tokenSaving = settings?.tokenSaving;
+  const onSaving = (nextEconomy: boolean, nextWork: ChatWork) => {
+    if (sessionId) setSaving.mutate({ session: sessionId, economy: nextEconomy, work: nextWork });
+    else setPickedSaving({ economy: nextEconomy, work: nextWork });
+  };
+  const usage = useAiUsage(aiId).data;
+  const tokens = conversationTokens(sessionId ? thread.items : []);
+  const heavy =
+    !!tokenSaving?.suggestNewChat &&
+    economy &&
+    !running &&
+    isHeavyContext(tokens.context, tokens.window);
   const n = plugins.length;
   // Conversation de groupe (un sprint) : puce du groupe et retour à la vue du plugin.
   const groupPluginId = session ? originPlugin(session.origin) : null;
@@ -202,6 +248,7 @@ export default function ChatView({ view }: ViewProps<"chat">) {
       ...(sessionId ? {} : { permissions: pickedMode }),
       ...(!sessionId && pickedPlugin ? { plugin: pickedPlugin } : {}),
       ...(!sessionId && repos.length > 0 ? { repos } : {}),
+      ...(sessionId ? {} : { economy: pickedSaving.economy, work: pickedSaving.work }),
       model: model ?? "",
     });
     if (id !== sessionId) replace({ id: "chat", session: id });
@@ -252,7 +299,9 @@ export default function ChatView({ view }: ViewProps<"chat">) {
               ? `Rangée dans ${contextView.name}`
               : "Chat global",
           ...(repos.length > 0
-            ? [`${repos.length} dépôt${repos.length > 1 ? "s" : ""} ouvert${repos.length > 1 ? "s" : ""}`]
+            ? [
+                `${repos.length} dépôt${repos.length > 1 ? "s" : ""} ouvert${repos.length > 1 ? "s" : ""}`,
+              ]
             : []),
           ai ?? "aucune IA choisie",
           n > 0
@@ -320,6 +369,7 @@ export default function ChatView({ view }: ViewProps<"chat">) {
             repos={repos}
             onApprove={(request, decision) => approve.mutate({ request, decision })}
             onAnswer={(request, answers) => answer.mutateAsync({ request, answers })}
+            onPasteImage={pasteImage}
             onLink={onLink}
           />
           <Composer
@@ -348,10 +398,29 @@ export default function ChatView({ view }: ViewProps<"chat">) {
               approve.error?.message ??
               answer.error?.message ??
               setPermissions.error?.message ??
-              setRepos.error?.message
+              setRepos.error?.message ??
+              setSaving.error?.message
             }
             onSend={onSend}
             onStop={() => sessionId && interrupt.mutate(sessionId)}
+            saving={
+              tokenSaving ? (
+                <ChatSavingMenu
+                  economy={economy}
+                  work={work}
+                  code={isCodeConversation("auto", repos, session?.origin ?? "user", worktrees)}
+                  active={activeSavings(tokenSaving, economy, isCode)}
+                  onChange={onSaving}
+                  onSettings={() => navigate({ id: "settings", section: "tokens" })}
+                />
+              ) : null
+            }
+            usage={usage && ai ? <UsagePill usage={usage} ai={ai} /> : null}
+            notice={
+              heavy && tokens.context !== null ? (
+                <HeavyContextNotice context={tokens.context} onNew={() => open(null)} />
+              ) : null
+            }
             plugins={plugins}
             waitingReply={session?.state === "waiting-reply"}
             context={
@@ -454,6 +523,7 @@ function Thread({
   repos,
   onApprove,
   onAnswer,
+  onPasteImage,
   onLink,
 }: {
   items: ChatItem[];
@@ -468,6 +538,7 @@ function Thread({
   repos: string[];
   onApprove: (request: string, decision: "allow" | "allow-session" | "deny") => void;
   onAnswer: (request: string, answers: QuestionAnswer[]) => Promise<unknown>;
+  onPasteImage: (file: File) => Promise<string>;
   onLink: (href: string) => boolean;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -503,6 +574,7 @@ function Thread({
             showCommands={showCommands}
             onApprove={onApprove}
             onAnswer={onAnswer}
+            onPasteImage={onPasteImage}
             onLink={onLink}
           />
         )}
@@ -595,7 +667,16 @@ function Composer({
   waitingReply = false,
   context,
   modelMenu,
+  saving,
+  usage,
+  notice,
 }: {
+  /** Économie de tokens de la conversation (après le mode). */
+  saving?: ReactNode;
+  /** Usage de l'abonnement chez le fournisseur (à droite, avant l'envoi). */
+  usage?: ReactNode;
+  /** Bandeau au-dessus du composeur (conversation longue). */
+  notice?: ReactNode;
   /** Plugin et dépôts de la conversation (menus à droite de l'IA). */
   context?: ReactNode;
   /** Modèle de l'IA (menu juste après elle), modifiable à chaque message. */
@@ -620,6 +701,42 @@ function Composer({
   const [text, setText] = useState("");
   /** Fichiers joints (chemins absolus), copiés par Cadence dans le dossier de la conversation. */
   const [files, setFiles] = useState<string[]>([]);
+  /** Aperçus des images collées ou glissées (chemin → URL locale). */
+  const [previews, setPreviews] = useState<Record<string, string>>({});
+  const [pasteError, setPasteError] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const saveImage = useSaveImage();
+  /** Images collées ou glissées : écrites sur le disque puis jointes comme des fichiers. */
+  const addImages = async (images: File[]) => {
+    setPasteError(null);
+    for (const image of images) {
+      try {
+        const path = await saveImage.mutateAsync(image);
+        setPreviews((current) => ({ ...current, [path]: URL.createObjectURL(image) }));
+        setFiles((current) => [...new Set([...current, path])]);
+      } catch (err) {
+        setPasteError(err instanceof Error ? err.message : String(err));
+      }
+    }
+  };
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const images = imageFiles(e.clipboardData);
+    if (images.length === 0) return;
+    e.preventDefault();
+    void addImages(images);
+  };
+  const onDrop = (e: DragEvent<HTMLDivElement>) => {
+    setDragging(false);
+    const images = imageFiles(e.dataTransfer);
+    if (images.length === 0) return;
+    e.preventDefault();
+    void addImages(images);
+  };
+  const removeFile = (file: string) => {
+    setFiles((current) => current.filter((f) => f !== file));
+    const url = previews[file];
+    if (url) URL.revokeObjectURL(url);
+  };
   const withSkills = plugins.filter((p) => p.skills.length > 0);
   const attach = async () => {
     const picked = await pickPaths({
@@ -654,6 +771,7 @@ function Composer({
     setFiles([]);
     try {
       await onSend(value, joined);
+      setPreviews({});
     } catch {
       setFiles(joined);
       setText(value);
@@ -669,6 +787,7 @@ function Composer({
   return (
     <div className="shrink-0 px-[30px] pt-3.5 pb-[18px]">
       <div className="mx-auto max-w-[780px]">
+        {notice}
         {waitingReply && !running && (
           <div className="mb-2 flex items-center gap-2 text-caption text-clay" role="status">
             <Icon name="chat" size={13} />
@@ -676,9 +795,21 @@ function Composer({
           </div>
         )}
         <div
+          onDragOver={(e) => {
+            if (Array.from(e.dataTransfer.types).includes("Files")) {
+              e.preventDefault();
+              setDragging(true);
+            }
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={onDrop}
           className={cn(
             "rounded-card border bg-panel",
-            waitingReply && !running ? "border-clay-line" : "border-line2",
+            dragging
+              ? "border-blue-line"
+              : waitingReply && !running
+                ? "border-clay-line"
+                : "border-line2",
           )}
         >
           <label htmlFor="chat-input" className="sr-only">
@@ -692,6 +823,7 @@ function Composer({
             autoFocus
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKeyDown}
+            onPaste={onPaste}
             placeholder={
               waitingReply
                 ? `Répondre à ${ai ?? "l'IA"}… (Entrée pour envoyer)`
@@ -700,127 +832,155 @@ function Composer({
             className="block w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-body leading-[1.55] text-tx outline-none placeholder:text-tx3"
           />
           {files.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 px-3 pt-1">
-              {files.map((file) => (
-                <span
-                  key={file}
-                  title={file}
-                  className="inline-flex h-6 max-w-[240px] items-center gap-1.5 rounded-badge border border-line bg-p2 pr-1 pl-2 text-caption text-tx2"
-                >
-                  <Icon name="paperclip" size={11} className="shrink-0 text-tx3" />
-                  <span className="truncate">{file.split(/[\\/]/).pop()}</span>
-                  <button
-                    type="button"
-                    aria-label={`Retirer ${file.split(/[\\/]/).pop()}`}
-                    onClick={() => setFiles((current) => current.filter((f) => f !== file))}
-                    className="inline-flex size-4 items-center justify-center rounded-sm text-tx3 hover:bg-p3 hover:text-tx"
+            <div className="flex flex-wrap items-end gap-1.5 px-3 pt-1">
+              {files.map((file) =>
+                previews[file] ? (
+                  <span
+                    key={file}
+                    title={baseName(file)}
+                    className="group relative inline-flex size-14 overflow-hidden rounded-control border border-line bg-p2"
                   >
-                    <Icon name="close" size={10} />
-                  </button>
-                </span>
-              ))}
+                    <img
+                      src={previews[file]}
+                      alt={`Image jointe : ${baseName(file)}`}
+                      className="size-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      aria-label={`Retirer ${baseName(file)}`}
+                      onClick={() => removeFile(file)}
+                      className="absolute top-0.5 right-0.5 inline-flex size-4 items-center justify-center rounded-sm bg-bg/80 text-tx2 hover:text-tx"
+                    >
+                      <Icon name="close" size={10} />
+                    </button>
+                  </span>
+                ) : (
+                  <span
+                    key={file}
+                    title={file}
+                    className="inline-flex h-6 max-w-[240px] items-center gap-1.5 rounded-badge border border-line bg-p2 pr-1 pl-2 text-caption text-tx2"
+                  >
+                    <Icon name="paperclip" size={11} className="shrink-0 text-tx3" />
+                    <span className="truncate">{baseName(file)}</span>
+                    <button
+                      type="button"
+                      aria-label={`Retirer ${baseName(file)}`}
+                      onClick={() => removeFile(file)}
+                      className="inline-flex size-4 items-center justify-center rounded-sm text-tx3 hover:bg-p3 hover:text-tx"
+                    >
+                      <Icon name="close" size={10} />
+                    </button>
+                  </span>
+                ),
+              )}
             </div>
           )}
-          <div className="flex min-w-0 flex-wrap items-center gap-2 px-2.5 py-2">
-            {choices.length > 1 ? (
-              <Menu>
-                <MenuTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label="Choisir l'IA de la conversation"
-                    className="inline-flex h-[30px] items-center gap-[7px] rounded-control border border-line bg-p2 pr-[7px] pl-1.5 text-body-sm text-tx hover:border-line2"
+          {pasteError && <p className="px-3.5 pt-1 text-caption text-red">{pasteError}</p>}
+          <div className="flex min-w-0 items-end gap-2 px-2.5 py-2">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              {choices.length > 1 ? (
+                <Menu>
+                  <MenuTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label="Choisir l'IA de la conversation"
+                      className="inline-flex h-[30px] items-center gap-[7px] rounded-control border border-line bg-p2 pr-[7px] pl-1.5 text-body-sm text-tx hover:border-line2"
+                    >
+                      <AiChip ai={aiId} />
+                      <Icon name="chevronDown" size={13} className="text-tx3" />
+                    </button>
+                  </MenuTrigger>
+                  <MenuContent>
+                    {choices.map((choice) => (
+                      <MenuItem key={choice} onSelect={() => onPick(choice)}>
+                        <AiChip ai={choice} />
+                        {choice === aiId && (
+                          <Icon name="check" size={13} className="ml-auto text-clay" />
+                        )}
+                      </MenuItem>
+                    ))}
+                  </MenuContent>
+                </Menu>
+              ) : (
+                <span className="inline-flex h-[30px] items-center gap-[7px] rounded-control border border-line bg-p2 pr-[9px] pl-1.5 text-body-sm text-tx">
+                  <AiChip ai={aiId} />
+                </span>
+              )}
+              {modelMenu}
+              {context}
+              <ChatModeMenu value={mode} onChange={onMode} running={running} />
+              {saving}
+              {withSkills.length > 0 && (
+                <Menu>
+                  <MenuTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label="Skills des plugins"
+                      className="inline-flex h-[30px] items-center gap-1.5 rounded-control border border-line px-2 text-body-sm text-tx2 hover:border-line2 hover:text-tx"
+                    >
+                      <Icon name="sparkle" size={13} />
+                      Skills
+                    </button>
+                  </MenuTrigger>
+                  <MenuContent
+                    className="max-h-[360px] w-[320px] overflow-y-auto"
+                    onCloseAutoFocus={(event) => {
+                      // Après le choix d'un skill, on continue d'écrire le message.
+                      event.preventDefault();
+                      // Après la fermeture du menu (Radix rend le focus en fin de démontage).
+                      setTimeout(() => {
+                        const el = area.current;
+                        if (!el) return;
+                        el.focus();
+                        el.setSelectionRange(el.value.length, el.value.length);
+                      }, 30);
+                    }}
                   >
-                    <AiChip ai={aiId} />
-                    <Icon name="chevronDown" size={13} className="text-tx3" />
-                  </button>
-                </MenuTrigger>
-                <MenuContent>
-                  {choices.map((choice) => (
-                    <MenuItem key={choice} onSelect={() => onPick(choice)}>
-                      <AiChip ai={choice} />
-                      {choice === aiId && (
-                        <Icon name="check" size={13} className="ml-auto text-clay" />
-                      )}
-                    </MenuItem>
-                  ))}
-                </MenuContent>
-              </Menu>
-            ) : (
-              <span className="inline-flex h-[30px] items-center gap-[7px] rounded-control border border-line bg-p2 pr-[9px] pl-1.5 text-body-sm text-tx">
-                <AiChip ai={aiId} />
-              </span>
-            )}
-            {modelMenu}
-            {context}
-            <ChatModeMenu value={mode} onChange={onMode} running={running} />
-            {withSkills.length > 0 && (
-              <Menu>
-                <MenuTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label="Skills des plugins"
-                    className="inline-flex h-[30px] items-center gap-1.5 rounded-control border border-line px-2 text-body-sm text-tx2 hover:border-line2 hover:text-tx"
-                  >
-                    <Icon name="sparkle" size={13} />
-                    Skills
-                  </button>
-                </MenuTrigger>
-                <MenuContent
-                  className="max-h-[360px] w-[320px] overflow-y-auto"
-                  onCloseAutoFocus={(event) => {
-                    // Après le choix d'un skill, on continue d'écrire le message.
-                    event.preventDefault();
-                    // Après la fermeture du menu (Radix rend le focus en fin de démontage).
-                    setTimeout(() => {
-                      const el = area.current;
-                      if (!el) return;
-                      el.focus();
-                      el.setSelectionRange(el.value.length, el.value.length);
-                    }, 30);
-                  }}
-                >
-                  {withSkills.map((plugin, i) => (
-                    <div key={plugin.id}>
-                      {i > 0 && <MenuSeparator />}
-                      <MenuLabel>{plugin.name}</MenuLabel>
-                      {plugin.skills.map((skill) => (
-                        <MenuItem key={skill.name} onSelect={() => useSkill(plugin, skill.name)}>
-                          <span className="min-w-0">
-                            <span className="block truncate mono text-small text-tx">
-                              {skill.name}
-                            </span>
-                            {skill.description && (
-                              <span className="block truncate text-caption text-tx3">
-                                {skill.description}
+                    {withSkills.map((plugin, i) => (
+                      <div key={plugin.id}>
+                        {i > 0 && <MenuSeparator />}
+                        <MenuLabel>{plugin.name}</MenuLabel>
+                        {plugin.skills.map((skill) => (
+                          <MenuItem key={skill.name} onSelect={() => useSkill(plugin, skill.name)}>
+                            <span className="min-w-0">
+                              <span className="block truncate mono text-small text-tx">
+                                {skill.name}
                               </span>
-                            )}
-                          </span>
-                        </MenuItem>
-                      ))}
-                    </div>
-                  ))}
-                </MenuContent>
-              </Menu>
+                              {skill.description && (
+                                <span className="block truncate text-caption text-tx3">
+                                  {skill.description}
+                                </span>
+                              )}
+                            </span>
+                          </MenuItem>
+                        ))}
+                      </div>
+                    ))}
+                  </MenuContent>
+                </Menu>
+              )}
+              <button
+                type="button"
+                aria-label="Joindre un fichier"
+                title="Joindre des fichiers (ou collez / glissez une image) : copiés dans le dossier de travail de la conversation"
+                disabled={running}
+                onClick={() => void attach()}
+                className="inline-flex size-[30px] items-center justify-center rounded-control border border-line text-tx3 hover:border-line2 hover:text-tx disabled:opacity-50"
+              >
+                <Icon name="paperclip" size={15} />
+              </button>
+              {usage}
+            </div>
+            {running && (
+              <span className="shrink-0 self-center text-caption text-tx3">Échap pour arrêter</span>
             )}
-            <button
-              type="button"
-              aria-label="Joindre un fichier"
-              title="Joindre des fichiers : copiés dans le dossier de travail de la conversation"
-              disabled={running}
-              onClick={() => void attach()}
-              className="inline-flex size-[30px] items-center justify-center rounded-control border border-line text-tx3 hover:border-line2 hover:text-tx disabled:opacity-50"
-            >
-              <Icon name="paperclip" size={15} />
-            </button>
-            <div className="grow" />
-            {running && <span className="text-caption text-tx3">Échap pour arrêter</span>}
             {running ? (
               <button
                 type="button"
                 onClick={onStop}
                 aria-label="Arrêter"
                 title="Arrêter le tour (Échap)"
-                className="inline-flex size-8 items-center justify-center rounded-lg border border-line2 bg-p3 text-tx hover:bg-p4"
+                className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-line2 bg-p3 text-tx hover:bg-p4"
               >
                 <Icon name="stop" size={14} />
               </button>
@@ -830,7 +990,7 @@ function Composer({
                 onClick={() => void submit()}
                 disabled={!canSend}
                 aria-label="Envoyer"
-                className="inline-flex size-8 items-center justify-center rounded-lg bg-clay text-clay-ink hover:bg-clay-hover disabled:opacity-50"
+                className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-clay text-clay-ink hover:bg-clay-hover disabled:opacity-50"
               >
                 <Icon name="send" size={15} />
               </button>
@@ -862,6 +1022,7 @@ function SessionPanel({
   const gateway = useAppStatus().data?.gateway ?? null;
   const duration = items.reduce((sum, i) => sum + (i.kind === "turn" ? i.durationMs : 0), 0);
   const cost = items.reduce((sum, i) => sum + (i.kind === "turn" ? (i.costUsd ?? 0) : 0), 0);
+  const tokens = conversationTokens(items);
   const withTools = plugins.map((p) => ({
     plugin: p,
     tools: status.find((s) => s.plugin === p.id),
@@ -884,6 +1045,31 @@ function SessionPanel({
             mono
           />
           <PanelRow label="Durée" value={duration > 0 ? formatDuration(duration) : "—"} />
+          <PanelRow
+            label="Tokens"
+            value={
+              tokens.turns > 0
+                ? `${formatTokens(tokens.input + tokens.output)} · ${tokens.turns} tour${tokens.turns > 1 ? "s" : ""}`
+                : "—"
+            }
+          />
+          {tokens.turns > 0 && (
+            <PanelRow
+              label="Entrée · sortie"
+              value={`${formatTokens(tokens.input)} · ${formatTokens(tokens.output)}`}
+            />
+          )}
+          {tokens.cached > 0 && <PanelRow label="Dont cache" value={formatTokens(tokens.cached)} />}
+          {tokens.context !== null && (
+            <PanelRow
+              label="Contexte"
+              value={
+                tokens.window
+                  ? `${formatTokens(tokens.context)} / ${formatTokens(tokens.window)}`
+                  : formatTokens(tokens.context)
+              }
+            />
+          )}
           <PanelRow label="Coût estimé" value={cost > 0 ? `${cost.toFixed(2)} $` : "—"} last />
         </div>
         <p className="mt-1.5 text-caption leading-[1.55] text-tx3">

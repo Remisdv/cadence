@@ -87,6 +87,13 @@ impl Default for ModelCatalog {
 }
 
 impl ModelCatalog {
+    /// Liste déjà lue auprès de l'outil, sans attendre ni relancer de découverte.
+    pub fn peek(&self, ai: AiId) -> Option<AiModels> {
+        let slot = self.slots.get(&ai)?;
+        let cached = slot.try_lock().ok()?;
+        cached.as_ref().map(|(_, models)| models.clone()).filter(|m| m.discovered)
+    }
+
     /// Modèles de `ai` : depuis le cache s'il est frais, sinon lus auprès de la CLI (`cli`,
     /// ou l'erreur qui dit pourquoi elle n'est pas disponible).
     pub async fn get(&self, ai: AiId, cli: AppResult<PathBuf>, refresh: bool) -> AiModels {

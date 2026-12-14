@@ -10,6 +10,8 @@ use crate::{
         claude_code::Permissions,
         events::{ApprovalDecision, QuestionAnswer},
         models::AiModels,
+        saving::ChatWork,
+        usage::{self, ProviderUsage},
     },
     app_settings::AiId,
     chat::{
@@ -88,6 +90,21 @@ pub async fn chat_answer(
     chat(&state)?.answer(&session, &request, answers).await
 }
 
+/// Image collée (presse-papiers, glisser-déposer) enregistrée dans un dossier temporaire de
+/// Cadence ; son chemin absolu se joint ensuite comme un fichier (`attachments`).
+#[tauri::command]
+pub async fn attachment_save(name: Option<String>, mime: String, data: String) -> AppResult<String> {
+    let dir = std::env::temp_dir().join("cadence-images-collees");
+    crate::chat::save_pasted_image(&dir, name.as_deref(), &mime, &data)
+}
+
+/// Fichiers copiés dans le dossier d'une conversation (image collée dans une réponse) ; chemins
+/// relatifs au dossier de travail de l'IA.
+#[tauri::command]
+pub async fn chat_attach(state: State<'_, AppState>, session: String, files: Vec<String>) -> AppResult<Vec<String>> {
+    chat(&state)?.attach(&session, &files).await
+}
+
 #[tauri::command]
 pub async fn chat_interrupt(state: State<'_, AppState>, session: String) -> AppResult<()> {
     chat(&state)?.interrupt(&session).await
@@ -118,6 +135,33 @@ pub async fn chat_set_permissions(state: State<'_, AppState>, session: String, p
 #[tauri::command]
 pub async fn chat_set_repos(state: State<'_, AppState>, session: String, repos: Vec<String>) -> AppResult<ChatSessionRow> {
     chat(&state)?.set_repos(&session, &repos).await
+}
+
+/// Économie de tokens de la conversation (interrupteur « Économie » du composeur) et sa
+/// nature (« Code » / « Hors code » / automatique) ; prises au tour suivant.
+#[tauri::command]
+pub async fn chat_set_saving(state: State<'_, AppState>, session: String, economy: bool, work: ChatWork) -> AppResult<ChatSessionRow> {
+    chat(&state)?.set_saving(&session, economy, work).await
+}
+
+/// Usage de l'abonnement chez le fournisseur (fenêtres de 5 h et de la semaine), pour le
+/// composeur. Claude Code seulement pour l'instant ; `None` si l'IA ne le dit pas. Lu au plus
+/// toutes les 2 min (`refresh` force une lecture).
+#[tauri::command]
+pub async fn ai_usage(state: State<'_, AppState>, ai: AiId, refresh: Option<bool>) -> AppResult<Option<ProviderUsage>> {
+    if !usage::supported(ai) {
+        return Ok(None);
+    }
+    let settings = state.settings.get();
+    let tool = crate::tools::ToolId::from_ai(ai);
+    let cli = settings
+        .ai
+        .get(ai)
+        .enabled
+        .then(|| crate::tools::detect::locate(tool, crate::tools::configured_path(&settings, tool).as_deref()))
+        .flatten();
+    let workdir = std::env::temp_dir().join("cadence-usage");
+    Ok(usage::read(ai, cli.as_deref(), &workdir, refresh.unwrap_or(false)).await)
 }
 
 /// Supprime la conversation, son historique et son dossier de travail.

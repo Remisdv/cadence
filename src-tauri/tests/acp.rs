@@ -3,6 +3,8 @@
 //! directement (passerelle MCP, skills, découverte des modèles, session de test). Aucun appel
 //! réseau ; `cargo test` construit les exemples d'abord.
 
+mod support;
+
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -28,15 +30,7 @@ use secrecy::SecretString;
 use tokio::sync::mpsc;
 
 fn fake_acp() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    let path = exe
-        .parent()
-        .and_then(|deps| deps.parent())
-        .unwrap()
-        .join("examples")
-        .join(format!("fake-acp{}", std::env::consts::EXE_SUFFIX));
-    assert!(path.is_file(), "`cargo build --example fake-acp` d'abord ({} absent)", path.display());
-    path
+    support::example("fake-acp")
 }
 
 struct Fixture {
@@ -87,6 +81,8 @@ impl Fixture {
             plugin: None,
             repos: None,
             model: model.map(str::to_string),
+            economy: None,
+            work: None,
         }
     }
 
@@ -303,6 +299,7 @@ async fn background_actions_answer_requests_on_their_own() {
         group: None,
         hidden: false,
         context: None,
+        attachments: Vec::new(),
     };
     // Modification dans le dossier de travail : accordée ; commande : refusée ; sans carte.
     let edit = f.chat.start_action(start("approbation")).await.unwrap();
@@ -349,6 +346,7 @@ async fn passes_the_gateway_to_agents_that_accept_http() {
                 title: "t".into(),
                 add_dirs: Vec::new(),
                 granted: None,
+                saving: Default::default(),
             },
             tx,
         )

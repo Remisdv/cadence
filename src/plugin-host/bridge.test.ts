@@ -154,16 +154,16 @@ describe("pont de l'iframe", () => {
         result: { runId: "c1", mode: "background" },
       },
     );
-    expect(api.runAction).toHaveBeenCalledWith("resumer", { type: "doc" }, null);
+    expect(api.runAction).toHaveBeenCalledWith("resumer", { type: "doc" }, null, []);
     await request("actions.run", { id: "resumer", ai: "codex" });
-    expect(api.runAction).toHaveBeenLastCalledWith("resumer", null, "codex");
+    expect(api.runAction).toHaveBeenLastCalledWith("resumer", null, "codex", []);
     expect(await request("actions.run", { id: "resumer", ai: "gpt" })).toMatchObject({
       error: { code: "invalid_params" },
     });
   });
 
   it("parle aussi la variante du SDK publié (@cadence/plugin-sdk)", async () => {
-    const { bridge, sent, frame } = setup();
+    const { bridge, sent, frame, api } = setup();
     const ask = async (id: string, method: string, params: unknown) => {
       await bridge.handle({
         source: frame,
@@ -185,6 +185,15 @@ describe("pont de l'iframe", () => {
       ok: true,
       result: { runId: "c1" },
     });
+    const image = { name: "image.png", mime: "image/png", data: "AQID" };
+    await ask("i", "action.run", { action: "resumer", context: null, images: [image] });
+    expect(api.runAction).toHaveBeenLastCalledWith("resumer", null, null, [image]);
+    expect(
+      await ask("j", "action.run", {
+        action: "resumer",
+        images: [{ mime: "text/plain", data: "x" }],
+      }),
+    ).toMatchObject({ ok: false });
     expect(await ask("r", "repos.list", {})).toMatchObject({
       result: [
         {

@@ -4,8 +4,10 @@
 //!
 //! - `scope` : jetons de session, noms exposés, visibilité `ui` ;
 //! - `server` : serveur HTTP (axum + streamable HTTP de rmcp), agrégation et routage ;
-//! - `core_tools` : outils servis par la passerelle elle-même.
+//! - `core_tools` : outils servis par la passerelle elle-même ;
+//! - `code_mode` : économie de tokens (résultats compacts, « Petit token »).
 
+pub mod code_mode;
 pub mod core_tools;
 pub mod scope;
 pub mod server;

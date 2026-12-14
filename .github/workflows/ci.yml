@@ -77,6 +77,11 @@ jobs:
         working-directory: src-tauri
         run: cargo clippy --all-targets --locked -- -D warnings
 
+      # Faux agents et faux plugin (examples/) des tests d'intégration.
+      - name: Binaires de test
+        working-directory: src-tauri
+        run: cargo build --examples --locked
+
       - name: Tests
         working-directory: src-tauri
         run: cargo test --locked

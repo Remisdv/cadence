@@ -27,6 +27,7 @@ export const keys = {
   chatDrafts: (id: string) => ["chat", "drafts", id] as const,
   /** Modèles proposés pour une IA (sélecteur du composeur). */
   chatModels: (ai: AiId) => ["chat", "models", ai] as const,
+  aiUsage: (ai: AiId) => ["ai", "usage", ai] as const,
 
   auth: ["auth"] as const,
   project: ["project"] as const,

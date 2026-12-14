@@ -174,6 +174,8 @@ pub struct ClaudeStream {
     tools: HashMap<String, OpenTool>,
     /// Une erreur d'API (`assistant.error`) a marqué le tour.
     turn_error: Option<String>,
+    /// Contexte envoyé au dernier appel du modèle (entrée + cache), d'après `message.usage`.
+    last_context: Option<u32>,
 }
 
 fn str_at<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -276,6 +278,7 @@ impl ClaudeStream {
             }
             Some("rate_limit_event") => {
                 let info = line.get("rate_limit_info").unwrap_or(&Value::Null);
+                super::usage::record_rate_limit(info);
                 if str_at(info, "status") == Some("rejected") {
                     event(&mut out, AiEvent::Error { kind: AiErrorKind::Quota, message: "Limite d'utilisation de l'abonnement atteinte.".into() });
                 }
@@ -329,6 +332,14 @@ impl ClaudeStream {
             return;
         }
         let message = line.get("message").unwrap_or(&Value::Null);
+        if let Some(usage) = message.get("usage").filter(|u| u.is_object()) {
+            let context = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]
+                .iter()
+                .fold(0u32, |sum, k| sum.saturating_add(saturating_u32(usage.get(*k))));
+            if context > 0 {
+                self.last_context = Some(context);
+            }
+        }
         let id = str_at(message, "id").unwrap_or_default().to_string();
         for block in message.get("content").and_then(Value::as_array).into_iter().flatten() {
             match str_at(block, "type") {
@@ -409,8 +420,22 @@ impl ClaudeStream {
             .saturating_add(saturating_u32(usage.get("cache_read_input_tokens")));
         let output_tokens = saturating_u32(usage.get("output_tokens"));
         let cost_usd = line.get("total_cost_usd").and_then(Value::as_f64);
+        let cached = saturating_u32(usage.get("cache_read_input_tokens"));
+        // Fenêtre du modèle principal (la plus grande annoncée par `modelUsage`).
+        let context_window = line
+            .get("modelUsage")
+            .and_then(Value::as_object)
+            .and_then(|models| models.values().filter_map(|m| m.get("contextWindow").and_then(Value::as_u64)).max())
+            .map(|n| u32::try_from(n).unwrap_or(u32::MAX));
         if input_tokens > 0 || output_tokens > 0 {
-            out.push(StreamItem::Event(AiEvent::Usage { input_tokens, output_tokens, cost_usd }));
+            out.push(StreamItem::Event(AiEvent::Usage {
+                input_tokens,
+                output_tokens,
+                cost_usd,
+                cached_tokens: (cached > 0).then_some(cached),
+                context_tokens: self.last_context.take(),
+                context_window,
+            }));
         }
         let interrupted = str_at(line, "terminal_reason") == Some("aborted_streaming");
         let is_error = line.get("is_error").and_then(Value::as_bool).unwrap_or(false) || self.turn_error.is_some();

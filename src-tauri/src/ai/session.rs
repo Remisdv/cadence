@@ -13,6 +13,7 @@ use super::{
     codex::CodexSession,
     events::{AiEvent, ApprovalDecision, QuestionAnswer},
     grants::DirGrants,
+    saving::LaunchSaving,
     opencode::OpencodeSession,
     staging::SessionFiles,
 };
@@ -40,6 +41,8 @@ pub struct AiLaunch {
     pub add_dirs: Vec<PathBuf>,
     /// Worktrees ouverts depuis le lancement : leurs demandes d'accès sont accordées d'office.
     pub granted: Option<DirGrants>,
+    /// Économie de tokens fixée au lancement (effort, sous-agents, compactage).
+    pub saving: LaunchSaving,
 }
 
 /// Session vivante d'une CLI.
@@ -79,6 +82,7 @@ impl AiSession {
                     permissions: launch.permissions,
                     add_dirs: launch.add_dirs,
                     granted: launch.granted,
+                    saving: launch.saving,
                 },
                 events,
             )?),

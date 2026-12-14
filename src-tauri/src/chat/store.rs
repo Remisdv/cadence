@@ -13,7 +13,7 @@ use sqlx::{
 use ts_rs::TS;
 
 use crate::{
-    ai::{claude_code::Permissions, events::AiEvent},
+    ai::{claude_code::Permissions, events::AiEvent, saving::ChatWork},
     app_settings::AiId,
     domain::version::now_iso,
     error::{AppError, AppResult},
@@ -37,7 +37,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     hidden INTEGER NOT NULL DEFAULT 0,
     context TEXT,
     repos TEXT,
-    chosen_model TEXT
+    chosen_model TEXT,
+    economy INTEGER NOT NULL DEFAULT 1,
+    work TEXT
 );
 CREATE TABLE IF NOT EXISTS events (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -143,6 +145,11 @@ pub struct ChatSessionRow {
     pub group: Option<ChatGroup>,
     /// Absente du chat global (conversation de groupe) ; elle s'ouvre quand même dans le chat.
     pub hidden: bool,
+    /// Économie de tokens active pour cette conversation (réglages par défaut) ; coupée, elle a
+    /// des réponses complètes.
+    pub economy: bool,
+    /// Code ou non (options d'économie réservées au hors code) ; `auto` le déduit.
+    pub work: ChatWork,
     /// Dépôts suivis (`owner/name`) choisis dans le composeur : chacun reçoit un worktree propre
     /// à la conversation, ouvert à l'IA dès le tour suivant.
     pub repos: Vec<String>,
@@ -223,6 +230,8 @@ impl ChatStore {
             ("context", "TEXT"),
             ("repos", "TEXT"),
             ("chosen_model", "TEXT"),
+            ("economy", "INTEGER NOT NULL DEFAULT 1"),
+            ("work", "TEXT"),
         ] {
             let present: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = ?")
                 .bind(column)
@@ -240,8 +249,8 @@ impl ChatStore {
     pub async fn create(&self, session: &ChatSessionRow) -> AppResult<()> {
         sqlx::query(
             "INSERT INTO sessions (id, title, ai, model, native_id, origin, mode, permissions, state, created_at, updated_at,
-                                   group_id, group_label, hidden, context, repos, chosen_model)
-             VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                   group_id, group_label, hidden, context, repos, chosen_model, economy, work)
+             VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&session.id)
         .bind(&session.title)
@@ -259,6 +268,8 @@ impl ChatStore {
         .bind(session.context.as_ref().map(Value::to_string))
         .bind(repos_column(&session.repos))
         .bind(&session.chosen_model)
+        .bind(session.economy)
+        .bind(session.work.as_str())
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -285,6 +296,8 @@ impl ChatStore {
                 None => None,
             },
             hidden: row.try_get("hidden")?,
+            economy: row.try_get("economy")?,
+            work: ChatWork::parse(row.try_get::<Option<String>, _>("work")?.as_deref()),
             repos: row
                 .try_get::<Option<String>, _>("repos")?
                 .and_then(|text| serde_json::from_str(&text).ok())
@@ -383,6 +396,13 @@ impl ChatStore {
         self.get(id).await
     }
 
+    /// Économie de tokens de la conversation et sa nature (code ou non) ; prises au tour suivant.
+    pub async fn set_saving(&self, id: &str, economy: bool, work: ChatWork) -> AppResult<ChatSessionRow> {
+        self.get(id).await?;
+        sqlx::query("UPDATE sessions SET economy = ?, work = ? WHERE id = ?").bind(economy).bind(work.as_str()).bind(id).execute(&self.pool).await?;
+        self.get(id).await
+    }
+
     pub async fn set_repos(&self, id: &str, repos: &[String]) -> AppResult<ChatSessionRow> {
         self.get(id).await?;
         sqlx::query("UPDATE sessions SET repos = ? WHERE id = ?").bind(repos_column(repos)).bind(id).execute(&self.pool).await?;
@@ -471,6 +491,8 @@ mod tests {
             updated_at: now,
             group: None,
             hidden: false,
+            economy: true,
+            work: ChatWork::Auto,
             repos: Vec::new(),
             context: None,
         }

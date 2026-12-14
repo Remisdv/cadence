@@ -4,6 +4,8 @@
 //!
 //! `cargo test` construit `examples/fake-plugin.rs` avant de lancer les tests.
 
+mod support;
+
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -14,7 +16,7 @@ use cadence_lib::{
     gateway::{
         PluginSummary,
         core_tools::GatewayEvent,
-        scope::SessionScope,
+        scope::{GatewaySaving, SessionScope},
         server::{Gateway, GatewayContext, ToolAccess},
     },
     plugins::{
@@ -34,15 +36,7 @@ use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 
 fn fake_plugin() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    let path = exe
-        .parent()
-        .and_then(|deps| deps.parent())
-        .unwrap()
-        .join("examples")
-        .join(format!("fake-plugin{}", std::env::consts::EXE_SUFFIX));
-    assert!(path.is_file(), "`cargo build --example fake-plugin` d'abord ({} absent)", path.display());
-    path
+    support::example("fake-plugin")
 }
 
 fn view(id: &str) -> PluginViewInfo {
@@ -127,7 +121,7 @@ async fn classifies_tools_for_the_ask_mode() {
 async fn exposes_plugin_and_core_tools_to_an_authorized_session() {
     let f = fixture("tools").await;
     assert!(f.gateway.url().starts_with("http://127.0.0.1:"));
-    let token = f.gateway.issue_token(SessionScope { session: "chat-1".into(), run: None });
+    let token = f.gateway.issue_token(SessionScope { session: "chat-1".into(), run: None, saving: Default::default() });
     let client = connect(&f.gateway.url(), &token).await.unwrap();
 
     let mut names: Vec<String> = client.peer().list_all_tools().await.unwrap().into_iter().map(|t| t.name.into_owned()).collect();
@@ -189,6 +183,51 @@ async fn exposes_plugin_and_core_tools_to_an_authorized_session() {
     f.host.stop_all().await;
 }
 
+/// « Petit token » : en code mode, les outils en lecture seule passent par un script
+/// (`cadence__execute`), ceux qui écrivent restent des appels directs.
+#[tokio::test(flavor = "multi_thread")]
+async fn code_mode_chains_read_only_tools_in_a_script() {
+    let f = fixture("code-mode").await;
+    let saving = GatewaySaving { code_mode: true, compact_results: true };
+    let token = f.gateway.issue_token(SessionScope { session: "chat-cm".into(), run: None, saving });
+    let client = connect(&f.gateway.url(), &token).await.unwrap();
+
+    let names: Vec<String> = client.peer().list_all_tools().await.unwrap().into_iter().map(|t| t.name.into_owned()).collect();
+    assert!(names.contains(&"cadence__execute".to_string()) && names.contains(&"cadence__search_tools".to_string()));
+    assert!(names.contains(&"fake__emit".to_string()), "un outil qui écrit reste listé");
+    assert!(!names.contains(&"fake__echo".to_string()), "un outil en lecture seule passe par le script");
+
+    let found = call(&client, "cadence__search_tools", json!({ "query": "arguments" })).await.unwrap();
+    let text = found.content[0].as_text().unwrap().text.clone();
+    assert!(text.contains("fake__echo") && text.contains("entrée"), "{text}");
+
+    let run = call(
+        &client,
+        "cadence__execute",
+        json!({ "code": "const a = await call('fake__echo', { text: 'un' }); const b = await tools.fake.echo({ text: 'deux' }); console.log('lus', 2); return [a.echo.text, b.echo.text];" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(run.is_error, Some(false));
+    let text = run.content[0].as_text().unwrap().text.clone();
+    assert!(text.contains("lus 2") && text.contains(r#"["un","deux"]"#), "{text}");
+
+    let refused = call(&client, "cadence__execute", json!({ "code": "return await call('fake__emit', { event: 'x' });" })).await.unwrap();
+    assert_eq!(refused.is_error, Some(true));
+    assert!(refused.content[0].as_text().unwrap().text.contains("appelle-le directement"));
+
+    // Une session sans code mode ne voit pas ces outils.
+    let plain = f.gateway.issue_token(SessionScope { session: "chat-plain".into(), run: None, saving: Default::default() });
+    let other = connect(&f.gateway.url(), &plain).await.unwrap();
+    let names: Vec<String> = other.peer().list_all_tools().await.unwrap().into_iter().map(|t| t.name.into_owned()).collect();
+    assert!(names.contains(&"fake__echo".to_string()) && !names.contains(&"cadence__execute".to_string()));
+    assert!(call(&other, "cadence__execute", json!({ "code": "return 1;" })).await.is_err());
+
+    let _ = client.cancel().await;
+    let _ = other.cancel().await;
+    f.host.stop_all().await;
+}
+
 /// Client MCP qui compte les `notifications/tools/list_changed` reçues.
 #[derive(Clone, Default)]
 struct Watcher(Arc<std::sync::atomic::AtomicU32>);
@@ -202,7 +241,7 @@ impl rmcp::ClientHandler for Watcher {
 #[tokio::test(flavor = "multi_thread")]
 async fn tells_sessions_when_plugin_tools_change() {
     let f = fixture("list-changed").await;
-    let token = f.gateway.issue_token(SessionScope { session: "chat-3".into(), run: None });
+    let token = f.gateway.issue_token(SessionScope { session: "chat-3".into(), run: None, saving: Default::default() });
     let watcher = Watcher::default();
     let config = StreamableHttpClientTransportConfig::with_uri(f.gateway.url()).auth_header(token.expose_secret().to_string());
     let client = watcher.clone().serve(StreamableHttpClientTransport::from_config(config)).await.unwrap();
@@ -232,7 +271,7 @@ async fn tells_sessions_when_plugin_tools_change() {
 #[tokio::test(flavor = "multi_thread")]
 async fn records_background_run_reports() {
     let f = fixture("runs").await;
-    let token = f.gateway.issue_token(SessionScope { session: "run-7".into(), run: Some("run-7".into()) });
+    let token = f.gateway.issue_token(SessionScope { session: "run-7".into(), run: Some("run-7".into()), saving: Default::default() });
     let client = connect(&f.gateway.url(), &token).await.unwrap();
 
     call(&client, "cadence__run_report", json!({ "text": "Lecture des issues", "progress": 40 })).await.unwrap();
@@ -284,7 +323,7 @@ async fn checks_out_a_tracked_repo_for_the_calling_session_only() {
     let repos = RepoService::new(f.dir.join("repos"), settings, Arc::new(MemorySecrets::default())).with_remote_base(base);
     f.gateway.context().set_repos(Arc::new(repos));
 
-    let token = f.gateway.issue_token(SessionScope { session: "chat-9".into(), run: None });
+    let token = f.gateway.issue_token(SessionScope { session: "chat-9".into(), run: None, saving: Default::default() });
     let client = connect(&f.gateway.url(), &token).await.unwrap();
     let done = call(&client, "cadence__repo_checkout", json!({ "repo": "me/app", "task": "issue-42" })).await.unwrap();
     assert_eq!(done.is_error, Some(false), "{done:?}");
@@ -329,7 +368,7 @@ async fn refuses_unknown_tokens_and_foreign_hosts() {
     assert_eq!(post(None).send().await.unwrap().status(), 401);
     assert_eq!(post(Some("inconnu")).send().await.unwrap().status(), 401);
 
-    let token = f.gateway.issue_token(SessionScope { session: "chat-2".into(), run: None });
+    let token = f.gateway.issue_token(SessionScope { session: "chat-2".into(), run: None, saving: Default::default() });
     let ok = post(Some(token.expose_secret())).send().await.unwrap();
     assert!(ok.status().is_success(), "jeton valide : {}", ok.status());
 

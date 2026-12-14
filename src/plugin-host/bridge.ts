@@ -40,6 +40,37 @@ import {
 } from "./published";
 
 /** Fenêtre de l'iframe (son `contentWindow`). */
+/** Image collée dans un plugin et jointe à une action IA (base64, sans préfixe `data:`). */
+export interface PastedImage {
+  name: string | null;
+  mime: string;
+  data: string;
+}
+
+/** Au plus 10 images de 20 Mo (base64 ≈ 4/3 de la taille) par action. */
+const MAX_IMAGES = 10;
+const MAX_IMAGE_CHARS = Math.ceil((20 * 1024 * 1024 * 4) / 3) + 4;
+
+/** `images` d'une demande d'action, validées (absentes = aucune). */
+export function pastedImages(value: unknown): PastedImage[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value))
+    throw new BridgeError("invalid_params", "« images » doit être une liste.");
+  if (value.length > MAX_IMAGES)
+    throw new BridgeError("invalid_params", `${MAX_IMAGES} images au plus par action.`);
+  return value.map((raw) => {
+    const image = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+    const { mime, data, name } = image;
+    if (typeof mime !== "string" || !mime.startsWith("image/"))
+      throw new BridgeError("invalid_params", "Chaque image doit avoir un type « image/… ».");
+    if (typeof data !== "string" || data.length === 0)
+      throw new BridgeError("invalid_params", "Image vide.");
+    if (data.length > MAX_IMAGE_CHARS)
+      throw new BridgeError("invalid_params", "L'image dépasse 20 Mo.");
+    return { name: typeof name === "string" && name ? name : null, mime, data };
+  });
+}
+
 export interface FrameTarget {
   postMessage(message: unknown, targetOrigin: string): void;
 }
@@ -63,6 +94,7 @@ export interface HostApi {
     id: string,
     context: Record<string, unknown> | null,
     ai: string | null,
+    images?: PastedImage[],
   ): Promise<{ runId: string; sessionId: string | null; mode: string }>;
   pickFiles(options: {
     title?: string;
@@ -194,7 +226,7 @@ export function createBridge({ frame, api, hello }: BridgeOptions) {
         throw new BridgeError("invalid_params", `IA « ${ai} » inconnue.`);
       const context =
         params.context === undefined || params.context === null ? null : object(params.context);
-      return api.runAction(text(params, "id"), context, ai);
+      return api.runAction(text(params, "id"), context, ai, pastedImages(params.images));
     },
     "storage.get": (params) => api.storageGet(text(params, "key")) ?? null,
     "storage.set": (params) => {

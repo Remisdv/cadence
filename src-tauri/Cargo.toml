@@ -1,6 +1,6 @@
 [package]
 name = "cadence"
-version = "0.3.4"
+version = "0.4.0"
 description = "Cockpit de projet logiciel adossé à GitHub"
 authors = ["Rémi Lhuillier"]
 edition = "2024"
@@ -47,6 +47,10 @@ http = "1.5.0"
 # Processus des serveurs de plugin : job object (Windows) ou groupe (Unix).
 process-wrap = { version = "10.0.1", default-features = false, features = ["tokio1", "kill-on-drop", "job-object", "creation-flags", "process-group"] }
 portable-pty = "0.9"
+# Code mode de la passerelle (« Petit token ») : bac à sable JavaScript embarqué.
+rquickjs = { version = "0.15", default-features = false }
+# Heure de remise à zéro de l'usage Claude (« resets Dec 14, 11:30pm (Europe/Paris) »).
+jiff = "0.2.38"
 
 
 [target.'cfg(windows)'.dependencies]

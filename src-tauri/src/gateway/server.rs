@@ -38,7 +38,7 @@ use rmcp::{
 use tokio::sync::oneshot;
 
 use super::{
-    PluginSummary,
+    PluginSummary, code_mode,
     core_tools::{self, GatewayEvent, RunReport},
     scope::{self, CORE, SessionScope, Tokens},
 };
@@ -318,7 +318,7 @@ impl ServerHandler for GatewayHandler {
         _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        scope_of(&context)?;
+        let session = scope_of(&context)?;
         let mut pending = tokio::task::JoinSet::new();
         for plugin in (self.context.plugins)().into_iter().filter(|p| p.has_server) {
             let host = self.context.host.clone();
@@ -338,7 +338,14 @@ impl ServerHandler for GatewayHandler {
         // Ordre stable d'une requête à l'autre : par plugin.
         by_plugin.sort_by(|a, b| a.0.cmp(&b.0));
         let mut tools: Vec<_> = by_plugin.into_iter().flat_map(|(plugin, tools)| scope::expose_plugin_tools(&plugin, tools)).collect();
+        // Code mode : les outils en lecture seule passent par `cadence__execute`.
+        if session.saving.code_mode {
+            tools.retain(scope::writes);
+        }
         tools.extend(core_tools::tools());
+        if session.saving.code_mode {
+            tools.extend(code_mode::tools());
+        }
         Ok(ListToolsResult::with_all_items(tools))
     }
 
@@ -352,6 +359,12 @@ impl ServerHandler for GatewayHandler {
         let (plugin, tool) = scope::split(&request.name).ok_or_else(unknown)?;
         let args = request.arguments.clone().unwrap_or_default();
 
+        if plugin == CORE && session.saving.code_mode && tool == code_mode::SEARCH {
+            return Ok(code_mode::search(&self.context, &args).await.into());
+        }
+        if plugin == CORE && session.saving.code_mode && tool == code_mode::EXECUTE {
+            return Ok(code_mode::execute(self.context.clone(), &args).await.into());
+        }
         if plugin == CORE && tool == core_tools::REPO_CHECKOUT {
             return Ok(core_tools::repo_checkout(&self.context, &session, &args).await.into());
         }
@@ -371,6 +384,9 @@ impl ServerHandler for GatewayHandler {
         }
         let result = self.context.host.call_with_timeout(plugin, tool, Some(args), self.context.call_timeout).await;
         let mut result = result.unwrap_or_else(|err| tool_error(&err));
+        if session.saving.compact_results {
+            result = code_mode::compact(result);
+        }
         // Le serveur du plugin a pu négocier une révision plus ancienne (sans `resultType`) ;
         // la révision 2026-07-28 l'exige, et rmcp le retire pour les clients plus anciens.
         result.result_type.get_or_insert(ResultType::COMPLETE);

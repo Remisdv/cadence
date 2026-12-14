@@ -3,6 +3,8 @@
 //! `cargo test` construit les exemples avant de lancer les tests ; avec un filtre `--test`,
 //! construire d'abord `cargo build --example fake-plugin`.
 
+mod support;
+
 use std::{
     fs,
     path::PathBuf,
@@ -29,15 +31,7 @@ fn ms(n: u64) -> Duration {
 
 /// `target/<profil>/deps/plugin_host-….exe` → `target/<profil>/examples/fake-plugin(.exe)`.
 fn fake_plugin() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    let path = exe
-        .parent()
-        .and_then(|deps| deps.parent())
-        .unwrap()
-        .join("examples")
-        .join(format!("fake-plugin{}", std::env::consts::EXE_SUFFIX));
-    assert!(path.is_file(), "`cargo build --example fake-plugin` d'abord ({} absent)", path.display());
-    path
+    support::example("fake-plugin")
 }
 
 struct Fixture {

@@ -10,6 +10,8 @@
 //! (jamais en argument ni sur disque), `--strict-mcp-config`. Puis le chat du cœur complet :
 //! un tour qui appelle l'outil, redémarrage du service, un tour qui reprend la session.
 
+mod support;
+
 use std::{
     path::PathBuf,
     process::Stdio,
@@ -38,12 +40,7 @@ use secrecy::ExposeSecret;
 use serde_json::{Value, json};
 
 fn fake_plugin() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    exe.parent()
-        .and_then(|deps| deps.parent())
-        .unwrap()
-        .join("examples")
-        .join(format!("fake-plugin{}", std::env::consts::EXE_SUFFIX))
+    support::example("fake-plugin")
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -74,7 +71,7 @@ async fn ai_smoke_claude_calls_a_plugin_tool_through_the_gateway() {
     });
     let context = GatewayContext::new("0.3.0", host.clone(), plugins, Arc::new(|_| {}));
     let gateway = Gateway::start(context, 0).await.unwrap();
-    let token = gateway.issue_token(SessionScope { session: "smoke".into(), run: None });
+    let token = gateway.issue_token(SessionScope { session: "smoke".into(), run: None, saving: Default::default() });
 
     // `${CADENCE_MCP_TOKEN}` est développé par Claude Code depuis son environnement.
     let config = json!({
@@ -182,6 +179,8 @@ async fn ai_smoke_chat_calls_a_tool_then_resumes_after_a_restart() {
         plugin: None,
         repos: None,
         model: None,
+        economy: None,
+        work: None,
     };
     let id = chat.send(input).await.unwrap().session;
     assert_eq!(wait_idle(&chat, &id).await, ChatState::Idle, "{:?}", chat.detail(&id).await.unwrap().events);
@@ -195,7 +194,7 @@ async fn ai_smoke_chat_calls_a_tool_then_resumes_after_a_restart() {
 
     // Nouveau service (redémarrage de l'app) : la conversation reprend la session native.
     let chat = chat_service(&dir, &gateway).await;
-    let follow = ChatSendInput { session: Some(id.clone()), text: "Quel mot as-tu envoyé à l'outil ? Réponds par ce mot seulement.".into(), ai: None, attachments: None, permissions: None, plugin: None, repos: None, model: None };
+    let follow = ChatSendInput { session: Some(id.clone()), text: "Quel mot as-tu envoyé à l'outil ? Réponds par ce mot seulement.".into(), ai: None, attachments: None, permissions: None, plugin: None, repos: None, model: None, economy: None, work: None };
     chat.send(follow).await.unwrap();
     assert_eq!(wait_idle(&chat, &id).await, ChatState::Idle);
     let last = chat.detail(&id).await.unwrap().events.into_iter().rev().find_map(|e| match e.event {
@@ -265,6 +264,8 @@ async fn ai_smoke_opencode_chat_calls_a_tool_then_resumes() {
         plugin: None,
         repos: None,
         model: None,
+        economy: None,
+        work: None,
     };
     let id = chat.send(input).await.unwrap().session;
     assert_eq!(wait_idle(&chat, &id).await, ChatState::Idle, "{:?}", chat.detail(&id).await.unwrap().events);
@@ -278,7 +279,7 @@ async fn ai_smoke_opencode_chat_calls_a_tool_then_resumes() {
     chat.shutdown().await;
 
     let chat = chat_for(&dir, &gateway, cli).await;
-    let follow = ChatSendInput { session: Some(id.clone()), text: "Quel mot as-tu envoyé à l'outil ? Réponds par ce mot seulement.".into(), ai: None, attachments: None, permissions: None, plugin: None, repos: None, model: None };
+    let follow = ChatSendInput { session: Some(id.clone()), text: "Quel mot as-tu envoyé à l'outil ? Réponds par ce mot seulement.".into(), ai: None, attachments: None, permissions: None, plugin: None, repos: None, model: None, economy: None, work: None };
     chat.send(follow).await.unwrap();
     assert_eq!(wait_idle(&chat, &id).await, ChatState::Idle);
     let events: Vec<AiEvent> = chat.detail(&id).await.unwrap().events.into_iter().map(|e| e.event).collect();
@@ -346,6 +347,8 @@ async fn reads_a_granted_worktree(ai: cadence_lib::app_settings::AiId, cli: Path
         plugin: None,
         repos: None,
         model: None,
+        economy: None,
+        work: None,
     };
     let id = chat.send(input).await.unwrap().session;
     assert_eq!(wait_idle(&chat, &id).await, ChatState::Idle, "{:?}", chat.detail(&id).await.unwrap().events);
@@ -401,6 +404,8 @@ async fn ai_smoke_codex_chat_calls_a_tool() {
         plugin: None,
         repos: None,
         model: None,
+        economy: None,
+        work: None,
     };
     let id = chat.send(input).await.unwrap().session;
     assert_eq!(wait_idle(&chat, &id).await, ChatState::Idle, "{:?}", chat.detail(&id).await.unwrap().events);
@@ -426,7 +431,7 @@ async fn ai_smoke_codex_reports_a_missing_login() {
     unsafe { std::env::set_var("CODEX_HOME", dir.join("codex-home")) };
     let (host, gateway) = fake_gateway(&dir).await;
     let chat = chat_for(&dir, &gateway, cli).await;
-    let input = ChatSendInput { session: None, text: "Réponds OK".into(), ai: Some(cadence_lib::app_settings::AiId::Codex), attachments: None, permissions: None, plugin: None, repos: None, model: None };
+    let input = ChatSendInput { session: None, text: "Réponds OK".into(), ai: Some(cadence_lib::app_settings::AiId::Codex), attachments: None, permissions: None, plugin: None, repos: None, model: None, economy: None, work: None };
     let id = chat.send(input).await.unwrap().session;
     assert_eq!(wait_idle(&chat, &id).await, ChatState::Failed);
     let events: Vec<AiEvent> = chat.detail(&id).await.unwrap().events.into_iter().map(|e| e.event).collect();
@@ -488,6 +493,7 @@ async fn ai_smoke_opencode_background_action_reports_its_result() {
             group: None,
             hidden: false,
             context: None,
+            attachments: Vec::new(),
         })
         .await
         .unwrap();

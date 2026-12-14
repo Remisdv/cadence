@@ -18,6 +18,7 @@ import type {
   ChatPermissions,
   ChatSessionDetail,
   ChatSessionRow,
+  ProviderUsage,
   ChatState,
   ChatStatePayload,
   ConversationDetail,
@@ -45,6 +46,8 @@ function session(id: string, title: string, minutesAgo: number, origin = "user")
     updatedAt: at(minutesAgo),
     group: null,
     hidden: false,
+    economy: true,
+    work: "auto",
     repos: [],
   };
 }
@@ -217,7 +220,15 @@ export function mockChats(empty: boolean): Map<string, ChatSessionDetail> {
         message: "m1:0",
         text: "La **0.4.0** avance bien : 9 issues sur 14 sont fermées. Restent deux bugs et la migration du jeton GitHub. [Ouvrir la version](cadence:gestion-projet/versions?title=0.4.0)",
       },
-      { type: "usage", inputTokens: 18_400, outputTokens: 210, costUsd: 0.04 },
+      {
+        type: "usage",
+        inputTokens: 18_400,
+        outputTokens: 210,
+        costUsd: 0.04,
+        cachedTokens: 15_200,
+        contextTokens: 18_610,
+        contextWindow: 200_000,
+      },
       { type: "turn-completed", ok: true, interrupted: false, error: null, durationMs: 6400 },
     ]),
   );
@@ -298,7 +309,15 @@ function sprintChats(): [string, ChatSessionDetail, Record<string, unknown>][] {
           message: "s12-214:0",
           text: "L'issue **#214** est implémentée ; la PR #88 est ouverte et la CI passe.",
         },
-        { type: "usage", inputTokens: 64_000, outputTokens: 2_100, costUsd: 0.21 },
+        {
+          type: "usage",
+          inputTokens: 64_000,
+          outputTokens: 2_100,
+          costUsd: 0.21,
+          cachedTokens: 51_000,
+          contextTokens: 131_400,
+          contextWindow: 200_000,
+        },
         { ...done, durationMs: 182_000 },
       ]),
       { type: "issue", repo, issue: 214, group: MOCK_SPRINT_GROUP },
@@ -612,6 +631,21 @@ const model = (
   description,
   isDefault,
 });
+
+/** `ai_usage` simulé : Claude Code à 42 % de sa fenêtre de 5 h, 18 % de la semaine. */
+export function mockUsage(ai: AiId): ProviderUsage | null {
+  if (ai !== "claude-code") return null;
+  const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
+  return {
+    ai,
+    windows: [
+      { kind: "session", scope: null, percent: 42, resetsAt: inHours(2.2) },
+      { kind: "weekly", scope: null, percent: 18, resetsAt: inHours(70) },
+    ],
+    limited: false,
+    updatedAt: new Date().toISOString(),
+  };
+}
 
 /** `chat_models` simulé : ce que chaque CLI listerait (« Par défaut » est ajouté par le composeur). */
 export function mockModels(ai: AiId): AiModels {

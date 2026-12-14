@@ -35,7 +35,7 @@ import { NeutralTile, PluginTile } from "@/components/domain/PluginTile";
 import { SettingsForm } from "@/components/domain/SettingsForm";
 import { mockAppSettings, mockPlugins, mockSettingsSchema } from "@/lib/ipc/mock/plugins";
 import { mockToolsReport } from "@/lib/ipc/mock/tools";
-import { MOCK_QUESTIONS, mockModels } from "@/lib/ipc/mock/chat";
+import { MOCK_QUESTIONS, mockModels, mockUsage } from "@/lib/ipc/mock/chat";
 import { AiCard } from "@/components/domain/AiCard";
 import { CommandBox } from "@/components/domain/CommandBox";
 import { ToolsTable } from "@/components/domain/ToolsTable";
@@ -66,6 +66,7 @@ import {
 import { SessionConsole } from "@/components/domain/SessionConsole";
 import { ChatThread } from "@/components/domain/ChatThread";
 import { ChatModeMenu } from "@/components/domain/ChatModeMenu";
+import { ChatSavingMenu, HeavyContextNotice, UsagePill } from "@/components/domain/ChatSaving";
 import { ChatModelMenu } from "@/components/domain/ChatContextMenus";
 import { ToastCard } from "@/components/ui/Toaster";
 import { buildThread } from "@/lib/domain/chat";
@@ -312,7 +313,7 @@ export default function DesignSystemView() {
           </Card>
         </Section>
 
-        <Section title="Chat : modèle, mode de la conversation, commandes masquées (résumé repliable)">
+        <Section title="Chat : modèle, mode de la conversation, économie de tokens, usage de l'abonnement, commandes masquées (résumé repliable)">
           <div className="flex flex-col gap-3">
             <div className="flex items-center gap-2">
               <ChatModelMenu
@@ -331,6 +332,38 @@ export default function DesignSystemView() {
               <ChatModeMenu value={chatMode} onChange={setChatMode} />
               <ChatModeMenu value="full" onChange={() => {}} running />
             </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <ChatSavingMenu
+                economy
+                work="auto"
+                code={false}
+                active={3}
+                onChange={() => {}}
+                onSettings={() => {}}
+              />
+              <ChatSavingMenu
+                economy={false}
+                work="code"
+                code
+                active={0}
+                onChange={() => {}}
+                onSettings={() => {}}
+              />
+              <UsagePill usage={mockUsage("claude-code")!} ai="Claude Code" />
+              <UsagePill
+                ai="Claude Code"
+                usage={{
+                  ai: "claude-code",
+                  windows: [
+                    { kind: "session", scope: null, percent: 100, resetsAt: null },
+                    { kind: "weekly", scope: null, percent: 76, resetsAt: null },
+                  ],
+                  limited: true,
+                  updatedAt: "",
+                }}
+              />
+            </div>
+            <HeavyContextNotice context={131_400} onNew={() => {}} />
             <Card className="p-5">
               <ChatThread
                 items={buildThread(

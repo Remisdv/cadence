@@ -12,6 +12,8 @@
 //! - `acp_stream`, `acp` : Agent Client Protocol (JSON-RPC sur stdio), commun aux CLI qui le
 //!   parlent (Antigravity, Copilot, Grok) ;
 //! - `models` : modèles proposés dans le chat, découverts auprès de chaque CLI ;
+//! - `saving` : économie de tokens (options, profil de lancement, consigne de style) ;
+//! - `usage` : usage de l'abonnement (fenêtres de 5 h et de la semaine) ;
 //! - `session` : contrat commun (`AiSession`), seul connu du chat ;
 //! - `claude` : reprise de l'ancien moteur d'agents (session headless d'un seul tour).
 
@@ -29,6 +31,8 @@ pub mod opencode;
 pub mod opencode_stream;
 pub mod process;
 pub mod prompt;
+pub mod saving;
 pub mod session;
 pub mod session_rules;
 pub mod staging;
+pub mod usage;

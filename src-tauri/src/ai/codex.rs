@@ -210,6 +210,7 @@ impl CodexSession {
                 launch.model.as_deref(),
                 (launch.permissions, launch.mode),
                 &launch.add_dirs,
+                launch.saving,
             )
             .await;
         match opened {
@@ -249,6 +250,7 @@ impl CodexSession {
     }
 
     /// Poignée de main, puis fil ouvert (repris si possible) : `(threadId, modèle)`.
+    #[allow(clippy::too_many_arguments)] // options de session de Codex, transmises telles quelles
     async fn handshake(
         &self,
         cwd: &std::path::Path,
@@ -257,6 +259,7 @@ impl CodexSession {
         model: Option<&str>,
         (permissions, mode): (Permissions, SessionMode),
         add_dirs: &[std::path::PathBuf],
+        saving: super::saving::LaunchSaving,
     ) -> AppResult<(String, Option<String>)> {
         let version = env!("CARGO_PKG_VERSION");
         self.call_with(
@@ -277,11 +280,13 @@ impl CodexSession {
         }
 
         let (approval, sandbox) = policy(permissions, mode);
+        let mut config = staging::codex_config(gateway_url, add_dirs, (permissions, mode) == (Permissions::Ask, SessionMode::Chat));
+        saving.codex_config(&mut config);
         let mut params = json!({
             "cwd": cwd.display().to_string(),
             "approvalPolicy": approval,
             "sandbox": sandbox,
-            "config": staging::codex_config(gateway_url, add_dirs, (permissions, mode) == (Permissions::Ask, SessionMode::Chat)),
+            "config": config,
             "developerInstructions": staging::INSTRUCTIONS,
         });
         if let Some(model) = model {

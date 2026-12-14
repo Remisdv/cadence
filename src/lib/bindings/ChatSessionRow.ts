@@ -4,6 +4,7 @@ import type { ChatGroup } from "./ChatGroup";
 import type { ChatMode } from "./ChatMode";
 import type { ChatPermissions } from "./ChatPermissions";
 import type { ChatState } from "./ChatState";
+import type { ChatWork } from "./ChatWork";
 
 export type ChatSessionRow = { id: string, title: string, ai: AiId, 
 /**
@@ -32,6 +33,15 @@ group: ChatGroup | null,
  * Absente du chat global (conversation de groupe) ; elle s'ouvre quand même dans le chat.
  */
 hidden: boolean, 
+/**
+ * Économie de tokens active pour cette conversation (réglages par défaut) ; coupée, elle a
+ * des réponses complètes.
+ */
+economy: boolean, 
+/**
+ * Code ou non (options d'économie réservées au hors code) ; `auto` le déduit.
+ */
+work: ChatWork, 
 /**
  * Dépôts suivis (`owner/name`) choisis dans le composeur : chacun reçoit un worktree propre
  * à la conversation, ouvert à l'IA dès le tour suivant.

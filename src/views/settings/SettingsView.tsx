@@ -54,6 +54,7 @@ import { AboutSection, AppVersionLine } from "./AboutSection";
 import { AiSettings } from "./AiSettings";
 import { ReposSettings } from "./ReposSettings";
 import { SectionTitle } from "./SectionTitle";
+import { TokenSettings } from "./TokenSettings";
 import { ToolsSettings } from "./ToolsSettings";
 
 /** URL du catalogue public, quand aucune autre n'est réglée. */
@@ -70,26 +71,32 @@ export default function SettingsView({ view }: ViewProps<"settings">) {
       <SettingsBar section={section} plugin={view.plugin} plugins={plugins} />
       <Page
         title="Réglages"
-        subtitle="Application, IA de code, outils, services et plugins"
+        subtitle="Application, IA de code, économie de tokens, outils, services et plugins"
         padding="none"
       >
         <div className="min-w-0 grow overflow-y-auto px-[26px] py-5">
           {section === "ai" && <AiSettings />}
+          {section === "tokens" && <TokenSettings />}
           {section === "tools" && <ToolsSettings />}
           {section === "repos" && <ReposSettings plugins={plugins} />}
-          {section !== "ai" && section !== "tools" && section !== "repos" && (
-            <div className="max-w-[780px]">
-              {section === "general" && <GeneralSection />}
-              {section === "plugins" && <PluginsSection />}
-              {section === "plugin" &&
-                (plugin ? (
-                  <PluginSection key={plugin.id} plugin={plugin} />
-                ) : (
-                  <Callout tone="warning">Le plugin « {view.plugin} » n'est pas installé.</Callout>
-                ))}
-              {section === "about" && <AboutSection />}
-            </div>
-          )}
+          {section !== "ai" &&
+            section !== "tokens" &&
+            section !== "tools" &&
+            section !== "repos" && (
+              <div className="max-w-[780px]">
+                {section === "general" && <GeneralSection />}
+                {section === "plugins" && <PluginsSection />}
+                {section === "plugin" &&
+                  (plugin ? (
+                    <PluginSection key={plugin.id} plugin={plugin} />
+                  ) : (
+                    <Callout tone="warning">
+                      Le plugin « {view.plugin} » n'est pas installé.
+                    </Callout>
+                  ))}
+                {section === "about" && <AboutSection />}
+              </div>
+            )}
         </div>
       </Page>
     </>
@@ -144,6 +151,12 @@ function SettingsBar({
           label="IA de code"
           active={section === "ai"}
           onClick={() => go("ai")}
+        />
+        <ContextBarItem
+          icon="layers"
+          label="Économie de tokens"
+          active={section === "tokens"}
+          onClick={() => go("tokens")}
         />
       </ContextBarSection>
       <ContextBarSection title="Outils">
@@ -438,9 +451,7 @@ function ReloadDevButton({ plugin }: { plugin: InstalledPluginView }) {
       size="xs"
       icon="refresh"
       disabled={reload.isPending}
-      title={
-        reload.error?.message ?? `Relit ${plugin.devPath} et redémarre le serveur du plugin`
-      }
+      title={reload.error?.message ?? `Relit ${plugin.devPath} et redémarre le serveur du plugin`}
       onClick={() => reload.mutate({ kind: "dev", path: plugin.devPath! })}
     >
       {reload.isError ? "Échec" : "Recharger"}

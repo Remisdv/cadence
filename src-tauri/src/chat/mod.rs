@@ -70,6 +70,7 @@ use crate::{
         },
         grants::DirGrants,
         models::{self, AiModels, ModelCatalog},
+        saving::{self, ChatWork, LaunchSaving, TokenSaving},
         session::{AiLaunch, AiSession},
         session_rules::{ApprovalInfo, SessionRules},
         staging::{self, StagedSkill},
@@ -146,6 +147,15 @@ pub struct ChatSendInput {
     #[serde(default)]
     #[ts(optional)]
     pub model: Option<String>,
+    /// Économie de tokens d'une nouvelle conversation (défaut : active) ; ignorée pour une
+    /// conversation existante (`chat_set_saving`).
+    #[serde(default)]
+    #[ts(optional)]
+    pub economy: Option<bool>,
+    /// Nature d'une nouvelle conversation (défaut : automatique).
+    #[serde(default)]
+    #[ts(optional)]
+    pub work: Option<ChatWork>,
 }
 
 /// Dépôts ouverts à une conversation, au plus.
@@ -241,6 +251,59 @@ pub fn copy_attachments(cwd: &std::path::Path, files: &[String]) -> AppResult<Ve
     Ok(copied)
 }
 
+/// Taille maximale d'une image collée.
+const PASTED_MAX_BYTES: usize = 20 * 1024 * 1024;
+
+/// Extension d'une image collée selon son type MIME (images seulement).
+fn image_extension(mime: &str) -> Option<&'static str> {
+    Some(match mime.trim().to_ascii_lowercase().as_str() {
+        "image/png" => "png",
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/bmp" => "bmp",
+        "image/svg+xml" => "svg",
+        _ => return None,
+    })
+}
+
+/// Nom de fichier sûr pour une image collée (`capture.png`, sinon `image-collee.<ext>`).
+fn pasted_name(name: Option<&str>, ext: &str) -> String {
+    let stem: String = name
+        .map(|n| n.rsplit_once('.').map(|(s, _)| s).unwrap_or(n))
+        .unwrap_or("")
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .collect();
+    let stem = stem.trim_matches('-');
+    // Le presse-papiers de Windows nomme toutes les captures « image.png ».
+    let stem = if stem.is_empty() || stem.eq_ignore_ascii_case("image") { "image-collee" } else { stem };
+    format!("{}.{ext}", stem.chars().take(60).collect::<String>())
+}
+
+/// Image collée (presse-papiers, glisser-déposer) écrite dans `dir`, sous un sous-dossier unique ;
+/// renvoie son chemin absolu, à joindre ensuite comme un fichier (`copy_attachments`).
+pub fn save_pasted_image(dir: &std::path::Path, name: Option<&str>, mime: &str, data: &str) -> AppResult<String> {
+    use base64::Engine;
+    let ext = image_extension(mime).ok_or_else(|| AppError::Validation(format!("« {mime} » n'est pas une image prise en charge.")))?;
+    let data = data.trim();
+    let data = data.split_once("base64,").map(|(_, d)| d).unwrap_or(data);
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|_| AppError::Validation("Image illisible (base64 invalide).".into()))?;
+    if bytes.is_empty() {
+        return Err(AppError::Validation("Image vide.".into()));
+    }
+    if bytes.len() > PASTED_MAX_BYTES {
+        return Err(AppError::Validation("L'image dépasse 20 Mo.".into()));
+    }
+    let folder = dir.join(new_id());
+    std::fs::create_dir_all(&folder)?;
+    let path = folder.join(pasted_name(name, ext));
+    std::fs::write(&path, bytes)?;
+    Ok(path.display().to_string())
+}
+
 /// Message envoyé à l'IA : le texte, puis la liste des pièces jointes copiées.
 pub fn with_attachments(text: &str, copied: &[String]) -> String {
     if copied.is_empty() {
@@ -272,6 +335,9 @@ pub struct ActionStart {
     pub hidden: bool,
     /// Contexte de l'action, rendu au plugin par `conversations.list/get`.
     pub context: Option<serde_json::Value>,
+    /// Fichiers joints (chemins absolus : images collées dans le plugin…), copiés dans le dossier
+    /// de la conversation et listés à la fin du prompt.
+    pub attachments: Vec<String>,
 }
 
 /// Ce que le chat pousse au front.
@@ -286,6 +352,8 @@ pub type ChatSink = Arc<dyn Fn(ChatNotice) + Send + Sync>;
 pub type AiLocator = Arc<dyn Fn(AiId) -> AppResult<PathBuf> + Send + Sync>;
 /// Skills des plugins activés, copiés dans chaque session.
 pub type SkillSource = Arc<dyn Fn() -> Vec<StagedSkill> + Send + Sync>;
+/// Options d'économie de tokens des réglages, lues à chaque tour.
+pub type SavingSource = Arc<dyn Fn() -> TokenSaving + Send + Sync>;
 
 /// Accès à la passerelle MCP.
 #[derive(Clone)]
@@ -336,6 +404,8 @@ struct Live {
     model: Option<String>,
     /// Worktrees ouverts à la CLI à son lancement.
     dirs: Vec<PathBuf>,
+    /// Économie de tokens au lancement de la CLI.
+    saving: LaunchSaving,
     /// Place dans la file des exécutions de fond, rendue à la fermeture du processus.
     _permit: Option<OwnedSemaphorePermit>,
 }
@@ -370,6 +440,8 @@ pub struct ChatService {
     /// Conversations dont l'utilisateur a arrêté le tour : sa fin, même en échec côté CLI
     /// (`error_during_execution` quand un accord attendait), est un arrêt (recette du 21/10, R05).
     stopping: StdMutex<HashSet<String>>,
+    /// Réglages d'économie de tokens ; sans source (tests), tout est désactivé.
+    saving: StdMutex<Option<SavingSource>>,
 }
 
 /// Titre d'une conversation : la première ligne du premier message, 60 caractères au plus.
@@ -410,7 +482,23 @@ impl ChatService {
             announced: StdMutex::default(),
             models: ModelCatalog::default(),
             stopping: StdMutex::default(),
+            saving: StdMutex::default(),
         })
+    }
+
+    /// Branche les réglages d'économie de tokens.
+    pub fn set_saving_source(&self, source: SavingSource) {
+        *self.saving.lock().unwrap() = Some(source);
+    }
+
+    fn saving_settings(&self) -> TokenSaving {
+        self.saving.lock().unwrap().as_ref().map(|source| source()).unwrap_or(TokenSaving::OFF)
+    }
+
+    /// Économie de tokens de la conversation (interrupteur du composeur) et sa nature ; prises
+    /// au tour suivant (la CLI est relancée si son profil de lancement change).
+    pub async fn set_saving(&self, id: &str, economy: bool, work: ChatWork) -> AppResult<ChatSessionRow> {
+        self.store.set_saving(id, economy, work).await
     }
 
     /// Conversations du chat global ; avec `group` (id préfixé), celles du groupe, cachées
@@ -595,6 +683,8 @@ impl ChatService {
                     updated_at: now,
                     group: None,
                     hidden: false,
+                    economy: input.economy.unwrap_or(true),
+                    work: input.work.unwrap_or_default(),
                     repos,
                     context: None,
                 };
@@ -653,6 +743,8 @@ impl ChatService {
             Some(note) => format!("{note}{text}"),
             None => text.to_string(),
         };
+        let economy = self.store.get(id).await.map(|row| row.economy).unwrap_or(false);
+        let text = saving::with_note(&text, saving::turn_note(&self.saving_settings(), economy));
         if let Err(err) = session.send(&text).await {
             self.record(id, turn, AiEvent::Error { kind: AiErrorKind::Crash, message: err.to_string() }).await?;
             self.set_state(id, ChatState::Failed).await?;
@@ -682,27 +774,38 @@ impl ChatService {
             updated_at: now,
             group: start.group,
             hidden: start.hidden,
+            economy: true,
+            work: ChatWork::Auto,
             repos: Vec::new(),
             context: start.context,
         };
+        let copied = copy_attachments(&self.config.sessions_root.join(&row.id), &start.attachments)?;
+        let prompt = with_attachments(&start.prompt, &copied);
         self.store.create(&row).await?;
         let id = row.id;
         let turn = self.store.next_turn(&id).await?;
-        self.record(&id, turn, AiEvent::UserMessage { text: start.prompt.clone() }).await?;
+        self.record(&id, turn, AiEvent::UserMessage { text: prompt.clone() }).await?;
         match start.mode {
-            ChatMode::Chat => self.turn(&id, turn, &start.prompt, SessionMode::Chat, None).await?,
+            ChatMode::Chat => self.turn(&id, turn, &prompt, SessionMode::Chat, None).await?,
             ChatMode::Background => {
                 self.set_state(&id, ChatState::Running).await?;
                 let (service, run) = (self.clone(), id.clone());
                 tokio::spawn(async move {
                     let Ok(permit) = service.background.clone().acquire_owned().await else { return };
-                    if let Err(err) = service.turn(&run, turn, &start.prompt, SessionMode::Background, Some(permit)).await {
+                    if let Err(err) = service.turn(&run, turn, &prompt, SessionMode::Background, Some(permit)).await {
                         tracing::warn!(run, %err, "exécution de fond non lancée");
                     }
                 });
             }
         }
         Ok(id)
+    }
+
+    /// Fichiers copiés dans le dossier d'une conversation existante (réponse à une question) ;
+    /// chemins relatifs à son dossier de travail.
+    pub async fn attach(&self, id: &str, files: &[String]) -> AppResult<Vec<String>> {
+        self.store.get(id).await?;
+        copy_attachments(&self.config.sessions_root.join(id), files)
     }
 
     /// Rapport `cadence__run_report` d'une exécution de fond, ajouté à son historique.
@@ -776,12 +879,18 @@ impl ChatService {
         let dirs = self.granted(id);
         let row = self.store.get(id).await?;
         let permissions = launch_permissions(row.permissions, mode);
+        // Code dès qu'un dépôt ou un worktree est ouvert, ou pour une action (qui peut en ouvrir
+        // un en cours de route) : les options hors code n'y touchent jamais.
+        let code = row.work.is_code(!row.repos.is_empty() || !dirs.is_empty() || row.origin.starts_with("action:"));
+        let launch_saving = LaunchSaving::resolve(&self.saving_settings(), row.economy, code);
+        let cheap = self.models.peek(row.ai).and_then(|m| saving::cheap_model(m.models.iter().map(|m| m.id.as_str())).map(str::to_string));
+        let model = launch_saving.model(row.ai, row.chosen_model.as_deref(), cheap.as_deref());
         let mut live = self.live.lock().await;
         if let Some(entry) = live.get_mut(id) {
             // Un tour en cours garde son processus ; sinon, un worktree ouvert, un mode ou un
             // modèle changé depuis le lancement relance la CLI (reprise de la session native)
             // pour qu'elle les reçoive.
-            let same = entry.dirs == dirs && entry.permissions == permissions && entry.model == row.chosen_model;
+            let same = entry.dirs == dirs && entry.permissions == permissions && entry.model == model && entry.saving == launch_saving;
             if entry.session.is_alive() && (same || entry.session.is_running()) {
                 entry.last_used = Instant::now();
                 return Ok((entry.session.clone(), entry.turn.clone()));
@@ -804,8 +913,14 @@ impl ChatService {
         let cli = (self.locate)(row.ai)?;
         let resume = self.store.native_id(id).await?;
         let run = (mode == SessionMode::Background).then(|| id.to_string());
-        let token = self.gateway.as_ref().map(|g| g.context.tokens.issue(SessionScope { session: id.into(), run }));
+        let token = self
+            .gateway
+            .as_ref()
+            .map(|g| g.context.tokens.issue(SessionScope { session: id.into(), run, saving: launch_saving.gateway() }));
         let files = staging::stage(&self.config.staging_root, id, self.gateway.as_ref().map(|g| g.url.as_str()), &(self.skills)())?;
+        if launch_saving.code_mode {
+            staging::append_instructions(&files, crate::gateway::code_mode::INSTRUCTIONS)?;
+        }
         let (tx, rx) = mpsc::unbounded_channel();
         let turn = Arc::new(AtomicU32::new(turn_no));
         // Le consommateur part avant le démarrage : Codex et OpenCode annoncent leur session
@@ -821,7 +936,7 @@ impl ChatService {
                     gateway_url: self.gateway.as_ref().map(|g| g.url.clone()),
                     token,
                     resume,
-                    model: row.chosen_model.clone(),
+                    model: model.clone(),
                     mode,
                     permissions,
                     title: row.title.clone(),
@@ -831,6 +946,7 @@ impl ChatService {
                         let granted: DirGrants = Arc::new(move || context.granted(&id));
                         granted
                     }),
+                    saving: launch_saving,
                 },
                 tx,
             )
@@ -844,8 +960,9 @@ impl ChatService {
                 last_used: Instant::now(),
                 mode,
                 permissions,
-                model: row.chosen_model.clone(),
+                model,
                 dirs,
+                saving: launch_saving,
                 _permit: permit,
             },
         );
@@ -1394,6 +1511,22 @@ pub async fn run_idle_closer(service: Weak<ChatService>, period: Duration) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saves_pasted_images() {
+        use base64::Engine;
+        let dir = crate::app_settings::temp_dir("chat-pasted");
+        let png = base64::engine::general_purpose::STANDARD.encode([0x89, b'P', b'N', b'G']);
+        let path = save_pasted_image(&dir, Some("image.png"), "image/png", &png).unwrap();
+        assert!(path.ends_with("image-collee.png"), "{path}");
+        assert_eq!(std::fs::read(&path).unwrap(), [0x89, b'P', b'N', b'G']);
+        let other = save_pasted_image(&dir, Some("Capture d'écran.png"), "image/png", &format!("data:image/png;base64,{png}")).unwrap();
+        assert!(other.ends_with("Capture-d-écran.png"), "{other}");
+        assert_ne!(std::path::Path::new(&path).parent(), std::path::Path::new(&other).parent(), "un dossier par image");
+        assert!(save_pasted_image(&dir, None, "application/pdf", &png).is_err());
+        assert!(save_pasted_image(&dir, None, "image/png", "pas du base64 !").is_err());
+        assert!(save_pasted_image(&dir, None, "image/png", "").is_err());
+    }
 
     #[test]
     fn copies_attachments_into_the_session_folder() {

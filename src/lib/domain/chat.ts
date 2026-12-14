@@ -80,15 +80,30 @@ export type ChatItem =
       error: string | null;
       durationMs: number;
       costUsd: number | null;
+      /** Tokens du tour, quand la CLI les donne (absent dans l'historique d'avant). */
+      tokens?: TurnTokens | null;
     };
+
+/** Tokens d'un tour (`usage`). `input` compte les lectures du cache (`cached`). */
+export interface TurnTokens {
+  input: number;
+  output: number;
+  cached: number;
+  /** Taille du contexte à la fin du tour : ce que le prochain message relira. */
+  context: number | null;
+  /** Fenêtre de contexte du modèle. */
+  window: number | null;
+}
 
 export interface ChatThread {
   items: ChatItem[];
   /** Coût du tour en cours, reporté sur sa fin de tour. */
   pendingCost: number | null;
+  /** Tokens du tour en cours, reportés sur sa fin de tour. */
+  pendingTokens?: TurnTokens | null;
 }
 
-export const emptyThread: ChatThread = { items: [], pendingCost: null };
+export const emptyThread: ChatThread = { items: [], pendingCost: null, pendingTokens: null };
 
 function replace(
   items: ChatItem[],
@@ -206,8 +221,20 @@ export function applyEvent(thread: ChatThread, event: AiEvent, key: string): Cha
         progress: event.progress,
         final: event.isFinal,
       });
-    case "usage":
-      return { ...thread, pendingCost: event.costUsd };
+    case "usage": {
+      const before = thread.pendingTokens;
+      return {
+        ...thread,
+        pendingCost: event.costUsd,
+        pendingTokens: {
+          input: (before?.input ?? 0) + event.inputTokens,
+          output: (before?.output ?? 0) + event.outputTokens,
+          cached: (before?.cached ?? 0) + (event.cachedTokens ?? 0),
+          context: event.contextTokens ?? before?.context ?? null,
+          window: event.contextWindow ?? before?.window ?? null,
+        },
+      };
+    }
     case "turn-completed": {
       // Un message encore en cours à la fin du tour (interruption) ne bouge plus ; un accord
       // ou une question restés sans réponse sont annulés (recette du 21/10, R05).
@@ -230,9 +257,11 @@ export function applyEvent(thread: ChatThread, event: AiEvent, key: string): Cha
             error: event.error === null ? null : cliMessage(event.error),
             durationMs: event.durationMs,
             costUsd: thread.pendingCost,
+            tokens: thread.pendingTokens ?? null,
           },
         ],
         pendingCost: null,
+        pendingTokens: null,
       };
     }
     case "error":
@@ -526,7 +555,10 @@ export function chatRepoChoices(
  * Dépôts d'une nouvelle conversation du plugin, avant tout choix : le dépôt actif de sa barre
  * (sinon le premier qu'il suit).
  */
-export function defaultChatRepos(settings: RepoSettings | undefined, plugin: string | null): string[] {
+export function defaultChatRepos(
+  settings: RepoSettings | undefined,
+  plugin: string | null,
+): string[] {
   if (!plugin) return [];
   const active = settings?.repoSelection[plugin] ?? settings?.trackedRepos[plugin]?.[0];
   return active ? [active] : [];

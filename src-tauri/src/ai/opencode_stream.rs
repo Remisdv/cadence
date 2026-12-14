@@ -24,6 +24,9 @@ pub struct OpencodeStream {
     started_tools: HashSet<String>,
     input_tokens: u64,
     output_tokens: u64,
+    cached_tokens: u64,
+    /// Contexte du dernier appel (entrée + cache + sortie).
+    context: u64,
     cost: f64,
     error: Option<String>,
     aborted: bool,
@@ -207,6 +210,9 @@ impl OpencodeStream {
                 let tokens = part.get("tokens").unwrap_or(&Value::Null);
                 self.input_tokens += tokens.get("input").and_then(Value::as_u64).unwrap_or(0);
                 self.output_tokens += tokens.get("output").and_then(Value::as_u64).unwrap_or(0);
+                let n = |p: &str| tokens.pointer(p).and_then(Value::as_u64).unwrap_or(0);
+                self.cached_tokens += n("/cache/read");
+                self.context = n("/input") + n("/cache/read") + n("/cache/write") + n("/output");
                 self.cost += part.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
                 Vec::new()
             }
@@ -269,6 +275,9 @@ impl OpencodeStream {
                 input_tokens: clamp(self.input_tokens),
                 output_tokens: clamp(self.output_tokens),
                 cost_usd: (self.cost > 0.0).then_some(self.cost),
+                cached_tokens: (self.cached_tokens > 0).then(|| clamp(self.cached_tokens)),
+                context_tokens: (self.context > 0).then(|| clamp(self.context)),
+                context_window: None,
             });
         }
         let duration_ms = self.busy_since.map(|t| t.elapsed().as_millis().min(u32::MAX as u128) as u32).unwrap_or(0);

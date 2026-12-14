@@ -27,6 +27,11 @@ pub struct ActionRunInput {
     pub context: Option<Value>,
     /// IA imposée par le clic (« Lancer avec… »).
     pub ai: Option<AiId>,
+    /// Fichiers joints (chemins absolus, ex. images collées dans le plugin et enregistrées par
+    /// `attachment_save`), copiés dans le dossier de la conversation.
+    #[serde(default)]
+    #[ts(optional)]
+    pub attachments: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -97,6 +102,7 @@ pub async fn action_run(state: State<'_, AppState>, input: ActionRunInput) -> Ap
             group,
             hidden,
             context: input.context,
+            attachments: input.attachments.unwrap_or_default(),
         })
         .await?;
     Ok(ActionRunResult { session, mode: action.mode, ai })

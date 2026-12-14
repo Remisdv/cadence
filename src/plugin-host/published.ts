@@ -12,7 +12,7 @@
  * Le pont (`bridge.ts`) répond dans la variante de la requête reçue ; ce module ne fait que
  * traduire, sans DOM ni IPC (tout passe par `HostApi`).
  */
-import type { HostApi, NotifyKind } from "./bridge";
+import { pastedImages, type HostApi, type NotifyKind } from "./bridge";
 import { conversationHandlers } from "./conversations";
 import { BridgeError, type HelloResult, type SdkError } from "./protocol";
 
@@ -162,7 +162,12 @@ export function publishedHandlers(
     "action.run": async (params) => {
       const context =
         params.context === undefined || params.context === null ? null : object(params.context);
-      const { runId } = await api.runAction(text(params, "action"), context, null);
+      const { runId } = await api.runAction(
+        text(params, "action"),
+        context,
+        null,
+        pastedImages(params.images),
+      );
       return { runId };
     },
     navigate: (params) => {

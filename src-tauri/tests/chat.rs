@@ -1,6 +1,8 @@
 //! Chat du cœur piloté contre `examples/fake-claude.rs`, qui parle le protocole stream-json de
 //! Claude Code (aucun appel réseau). `cargo test` construit les exemples d'abord.
 
+mod support;
+
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -19,15 +21,7 @@ use cadence_lib::{
 };
 
 fn fake_claude() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    let path = exe
-        .parent()
-        .and_then(|deps| deps.parent())
-        .unwrap()
-        .join("examples")
-        .join(format!("fake-claude{}", std::env::consts::EXE_SUFFIX));
-    assert!(path.is_file(), "`cargo build --example fake-claude` d'abord ({} absent)", path.display());
-    path
+    support::example("fake-claude")
 }
 
 struct Fixture {
@@ -69,7 +63,7 @@ async fn service(dir: PathBuf, tweak: impl FnOnce(&mut ChatConfig)) -> Fixture {
 
 impl Fixture {
     async fn send(&self, session: Option<&str>, text: &str) -> String {
-        let input = ChatSendInput { session: session.map(str::to_string), text: text.into(), ai: None, attachments: None, permissions: None, plugin: None, repos: None, model: None };
+        let input = ChatSendInput { session: session.map(str::to_string), text: text.into(), ai: None, attachments: None, permissions: None, plugin: None, repos: None, model: None, economy: None, work: None };
         self.chat.send(input).await.unwrap().session
     }
 
@@ -309,7 +303,7 @@ async fn closes_idle_processes_caps_them_and_deletes_conversations() {
     assert!(!f.dir.join("sessions").join(&a).exists(), "dossier de travail supprimé");
     assert!(f.chat.detail(&a).await.is_err());
     assert_eq!(f.chat.rename(&b, "Renommée").await.unwrap().title, "Renommée");
-    assert!(f.chat.send(ChatSendInput { session: None, text: "  ".into(), ai: None, attachments: None, permissions: None, plugin: None, repos: None, model: None }).await.is_err());
+    assert!(f.chat.send(ChatSendInput { session: None, text: "  ".into(), ai: None, attachments: None, permissions: None, plugin: None, repos: None, model: None, economy: None, work: None }).await.is_err());
     // Sans service Dépôts, une conversation ne peut pas recevoir de dépôt (rien n'est créé).
     let before = f.chat.sessions(None, false).await.unwrap().len();
     let with_repo = ChatSendInput {
@@ -321,6 +315,8 @@ async fn closes_idle_processes_caps_them_and_deletes_conversations() {
         plugin: Some("gestion-projet".into()),
         repos: Some(vec!["o/poc".into()]),
         model: None,
+        economy: None,
+        work: None,
     };
     assert!(f.chat.send(with_repo).await.is_err());
     assert_eq!(f.chat.sessions(None, false).await.unwrap().len(), before, "aucune conversation créée");
@@ -332,7 +328,7 @@ async fn closes_idle_processes_caps_them_and_deletes_conversations() {
 #[tokio::test(flavor = "multi_thread")]
 async fn applies_a_new_mode_from_the_next_turn_by_resuming_the_session() {
     let f = fixture("modes", |_| {}).await;
-    let input = ChatSendInput { session: None, text: "mode".into(), ai: None, attachments: None, permissions: Some(Permissions::AutoEdit), plugin: None, repos: None, model: None };
+    let input = ChatSendInput { session: None, text: "mode".into(), ai: None, attachments: None, permissions: Some(Permissions::AutoEdit), plugin: None, repos: None, model: None, economy: None, work: None };
     let id = f.chat.send(input).await.unwrap().session;
     f.wait(&id, ChatState::Idle).await;
     assert_eq!(f.replies(&id).await, ["mode : acceptEdits"], "mode choisi à la création");
@@ -380,6 +376,8 @@ async fn changes_the_model_per_message_by_resuming_the_session() {
         plugin: None,
         repos: None,
         model: model.map(str::to_string),
+        economy: None,
+        work: None,
     };
     let id = f.chat.send(send(None, Some("sonnet"))).await.unwrap().session;
     f.wait(&id, ChatState::Idle).await;
@@ -513,6 +511,7 @@ async fn runs_background_actions_in_a_queue_and_records_reports() {
         group: None,
         hidden: false,
         context: None,
+        attachments: Vec::new(),
     };
     let first = f.chat.start_action(start(1)).await.unwrap();
     let second = f.chat.start_action(start(2)).await.unwrap();
@@ -585,6 +584,7 @@ async fn keeps_group_conversations_out_of_the_global_chat_and_inside_their_plugi
         group: group.clone(),
         hidden,
         context: Some(context.clone()),
+        attachments: Vec::new(),
     };
     let sprint = f.chat.start_action(start("action:gestion-projet/developper-issue", "issue 42")).await.unwrap();
     let free = f.send(None, "bonjour").await;
@@ -651,7 +651,7 @@ async fn asks_choice_questions_and_returns_the_answers_even_in_auto_mode() {
     let answer = |id: &str, answers: &[&str]| QuestionAnswer { id: id.into(), answers: answers.iter().map(|s| s.to_string()).collect() };
     // « Auto » (bypassPermissions) compris : la question est posée à l'utilisateur.
     for permissions in [Permissions::Ask, Permissions::Full] {
-        let input = ChatSendInput { session: None, text: "question".into(), ai: None, attachments: None, permissions: Some(permissions), plugin: None, repos: None, model: None };
+        let input = ChatSendInput { session: None, text: "question".into(), ai: None, attachments: None, permissions: Some(permissions), plugin: None, repos: None, model: None, economy: None, work: None };
         let id = f.chat.send(input).await.unwrap().session;
         f.wait(&id, ChatState::WaitingApproval).await;
         let (request, questions) = f
@@ -694,6 +694,7 @@ async fn asks_choice_questions_and_returns_the_answers_even_in_auto_mode() {
             group: None,
             hidden: false,
             context: None,
+            attachments: Vec::new(),
         })
         .await
         .unwrap();

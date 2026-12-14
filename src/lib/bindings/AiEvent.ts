@@ -20,4 +20,16 @@ tool?: string,
  * Ce que couvrirait « Autoriser pour la session » (« commandes git, python »), écrit
  * par Cadence.
  */
-scope?: string, } | { "type": "approval-answered", request: string, decision: ApprovalDecision, } | { "type": "question", request: string, text: string, options: Array<string>, questions: Array<AiQuestion>, } | { "type": "question-answered", request: string, answer: string, answers: Array<QuestionAnswer>, } | { "type": "report", text: string, progress: number | null, isFinal: boolean, data: unknown, } | { "type": "usage", inputTokens: number, outputTokens: number, costUsd: number | null, } | { "type": "turn-completed", ok: boolean, interrupted: boolean, error: string | null, durationMs: number, } | { "type": "error", kind: AiErrorKind, message: string, };
+scope?: string, } | { "type": "approval-answered", request: string, decision: ApprovalDecision, } | { "type": "question", request: string, text: string, options: Array<string>, questions: Array<AiQuestion>, } | { "type": "question-answered", request: string, answer: string, answers: Array<QuestionAnswer>, } | { "type": "report", text: string, progress: number | null, isFinal: boolean, data: unknown, } | { "type": "usage", inputTokens: number, outputTokens: number, costUsd: number | null, 
+/**
+ * Part de `input_tokens` lue dans le cache du fournisseur (bien moins chère).
+ */
+cachedTokens?: number, 
+/**
+ * Taille du contexte à la fin du tour : ce que le prochain message relira.
+ */
+contextTokens?: number, 
+/**
+ * Fenêtre de contexte du modèle.
+ */
+contextWindow?: number, } | { "type": "turn-completed", ok: boolean, interrupted: boolean, error: string | null, durationMs: number, } | { "type": "error", kind: AiErrorKind, message: string, };

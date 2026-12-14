@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import source from "../../public/mock-plugins/cadence-sdk.js?raw";
 import type { Envelope } from "./protocol";
 
-
 type Listener = (event: { source: unknown; data: unknown }) => void;
 
 function loadSdk() {

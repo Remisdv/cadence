@@ -7,6 +7,7 @@ import { call } from "@/lib/ipc/transport";
 import { buildThread } from "@/lib/domain/chat";
 import { startLog, type ToolRunLog } from "@/lib/domain/tools";
 import { activateRepo } from "@/lib/domain/repos";
+import { imageTooBig, toBase64 } from "@/lib/domain/pasted";
 import type {
   AppSettings,
   ActionRunInput,
@@ -16,6 +17,7 @@ import type {
   ChatSendInput,
   ChatSessionDetail,
   ChatSessionRow,
+  ChatWork,
   QuestionAnswer,
   AuthProvider,
   AuthStatus,
@@ -64,9 +66,13 @@ export function useActivatePluginRepo(plugin: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (repo: string) => {
-      const settings = qc.getQueryData<AppSettings>(keys.appSettings()) ?? (await call("app_settings_get"));
+      const settings =
+        qc.getQueryData<AppSettings>(keys.appSettings()) ?? (await call("app_settings_get"));
       const tracked = activateRepo(settings.trackedRepos[plugin] ?? [], repo);
-      return save.mutateAsync({ trackedRepos: { [plugin]: tracked }, repoSelection: { [plugin]: repo } });
+      return save.mutateAsync({
+        trackedRepos: { [plugin]: tracked },
+        repoSelection: { [plugin]: repo },
+      });
     },
   });
 }
@@ -440,6 +446,28 @@ export function useAnswerChat(session: string) {
   });
 }
 
+/** Image collée ou glissée : écrite sur le disque, son chemin absolu se joint comme un fichier. */
+export function useSaveImage() {
+  return useMutation({
+    mutationFn: async (file: File) => {
+      const tooBig = imageTooBig(file);
+      if (tooBig) throw new Error(tooBig);
+      return call("attachment_save", {
+        name: file.name || null,
+        mime: file.type,
+        data: await toBase64(file),
+      });
+    },
+  });
+}
+
+/** Fichiers copiés dans le dossier d'une conversation (image collée dans une réponse). */
+export function useAttachToChat(session: string) {
+  return useMutation({
+    mutationFn: (files: string[]) => call("chat_attach", { session, files }),
+  });
+}
+
 /** Lance une action de plugin ; la conversation (ou l'exécution de fond) apparaît dans le chat. */
 export function useRunAction() {
   const qc = useQueryClient();
@@ -524,6 +552,58 @@ export function useSetChatPermissions() {
     },
   });
 }
+
+/**
+ * Économie de tokens d'une conversation (interrupteur « Économie ») et sa nature (« Code » /
+ * « Hors code » / automatique). Affichées tout de suite ; la CLI les reçoit au tour suivant.
+ */
+export function useSetChatSaving() {
+  const qc = useQueryClient();
+  const patch = (session: string, economy: boolean, work: ChatWork) => {
+    qc.setQueryData<ChatSessionDetail>(keys.chatSession(session), (prev) =>
+      prev ? { ...prev, session: { ...prev.session, economy, work } } : prev,
+    );
+    qc.setQueryData<ChatSessionRow[]>(keys.chatSessions(), (prev) =>
+      prev?.map((row) => (row.id === session ? { ...row, economy, work } : row)),
+    );
+  };
+  return useMutation({
+    mutationFn: ({
+      session,
+      economy,
+      work,
+    }: {
+      session: string;
+      economy: boolean;
+      work: ChatWork;
+    }) => call("chat_set_saving", { session, economy, work }),
+    onMutate: ({ session, economy, work }) => {
+      const before = qc.getQueryData<ChatSessionDetail>(keys.chatSession(session))?.session;
+      patch(session, economy, work);
+      return { before };
+    },
+    onError: (_, { session }, context) => {
+      if (context?.before) patch(session, context.before.economy, context.before.work);
+    },
+    onSettled: (_, __, { session }) => {
+      void qc.invalidateQueries({ queryKey: keys.chatSession(session) });
+    },
+  });
+}
+
+/**
+ * Usage de l'abonnement chez le fournisseur (fenêtres de 5 h et de la semaine), relu toutes
+ * les 2 min tant que le composeur est affiché. `null` : l'IA ne le dit pas (seul Claude Code
+ * pour l'instant).
+ */
+export const useAiUsage = (ai: AiId | null) =>
+  useQuery({
+    queryKey: keys.aiUsage(ai ?? "claude-code"),
+    queryFn: () => call("ai_usage", { ai: ai! }),
+    enabled: ai === "claude-code",
+    staleTime: 60 * 1000,
+    refetchInterval: 2 * 60 * 1000,
+  });
 
 export function useDeleteChat() {
   const qc = useQueryClient();

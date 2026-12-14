@@ -278,6 +278,8 @@ mod tests {
             updated_at: "2026-10-20T08:05:00Z".into(),
             group: Some(ChatGroup { id: "gestion-projet:sprint:o/n:3".into(), label: "Sprint 3".into() }),
             hidden: true,
+            economy: true,
+            work: Default::default(),
             repos: Vec::new(),
             context: Some(json!({ "type": "issue", "issue": 42 })),
         };
@@ -304,8 +306,8 @@ mod tests {
             row("t5", AiEvent::Command { call: "b".into(), command: "cargo test".into(), exit_code: Some(1), output: Some("FAIL".into()) }),
             row("t6", AiEvent::MessageCompleted { message: "m".into(), text: long.clone() }),
             row("t7", AiEvent::MessageCompleted { message: "vide".into(), text: " ".into() }),
-            row("t8", AiEvent::Usage { input_tokens: u32::MAX, output_tokens: 10, cost_usd: None }),
-            row("t9", AiEvent::Usage { input_tokens: 5, output_tokens: 20, cost_usd: Some(0.1) }),
+            row("t8", AiEvent::usage(u32::MAX, 10, None)),
+            row("t9", AiEvent::usage(5, 20, Some(0.1))),
         ];
         let detail = ConversationDetail::of(info, &events);
         assert_eq!(detail.messages.len(), 2);

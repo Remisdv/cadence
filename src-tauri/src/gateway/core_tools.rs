@@ -69,8 +69,11 @@ fn core_tool(name: &str, description: &str, input: Value, read_only: bool) -> To
 }
 
 /// Noms exposés des outils du cœur (`cadence__plugins_info`…), jamais soumis à un accord.
+/// Ceux du code mode (lecture seule) en font partie.
 pub fn names() -> Vec<String> {
-    tools().into_iter().map(|tool| tool.name.into_owned()).collect()
+    let mut names: Vec<String> = tools().into_iter().map(|tool| tool.name.into_owned()).collect();
+    names.extend(super::code_mode::names());
+    names
 }
 
 /// Définitions des outils du cœur.

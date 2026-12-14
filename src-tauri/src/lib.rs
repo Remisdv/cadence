@@ -143,6 +143,8 @@ pub fn run() {
             match opened {
                 Ok(store) => {
                     let service = chat::ChatService::new(store, config, locate, skills, gateway_access, chat_events);
+                    let settings = state.settings.clone();
+                    service.set_saving_source(Arc::new(move || settings.get().token_saving));
                     tauri::async_runtime::spawn(chat::run_idle_closer(
                         Arc::downgrade(&service),
                         std::time::Duration::from_secs(60),
@@ -227,12 +229,16 @@ pub fn run() {
             commands::chat::chat_send,
             commands::chat::chat_models,
             commands::chat::chat_interrupt,
+            commands::chat::attachment_save,
+            commands::chat::chat_attach,
             commands::chat::chat_answer,
             commands::actions::action_run,
             commands::chat::chat_approve,
             commands::chat::chat_session_rename,
             commands::chat::chat_set_permissions,
             commands::chat::chat_set_repos,
+            commands::chat::chat_set_saving,
+            commands::chat::ai_usage,
             commands::chat::chat_session_delete,
             commands::auth::auth_start_device_flow,
             commands::auth::auth_start_web_flow,

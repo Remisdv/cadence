@@ -276,6 +276,17 @@ export const mockAppSettings: AppSettings = {
   trackedRepos: { "gestion-projet": ["cadence-app/desktop", "cadence-app/desktop-poc"] },
   repoSelection: {},
   repoClones: {},
+  tokenSaving: {
+    codeMode: false,
+    concise: true,
+    caveman: false,
+    compactResults: true,
+    suggestNewChat: true,
+    cheaperModel: false,
+    lowEffort: false,
+    lightSubagents: false,
+    earlyCompact: false,
+  },
 };
 
 /** Schéma de réglages de Gestion de projet (extrait des réglages de `.cadence/config.toml`). */

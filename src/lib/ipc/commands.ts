@@ -20,6 +20,8 @@ import type {
   ChatSendResult,
   ChatSessionDetail,
   ChatSessionRow,
+  ChatWork,
+  ProviderUsage,
   CliAgentInfo,
   CliTest,
   CloseReport,
@@ -164,7 +166,18 @@ export interface Commands {
   };
   /** Dépôts de la conversation ; ouverts (worktree propre) ou refermés au tour suivant. */
   chat_set_repos: { args: { session: string; repos: string[] }; result: ChatSessionRow };
+  /** Économie de tokens de la conversation et sa nature (code ou non) ; au tour suivant. */
+  chat_set_saving: {
+    args: { session: string; economy: boolean; work: ChatWork };
+    result: ChatSessionRow;
+  };
+  /** Usage de l'abonnement (5 h, semaine) ; Claude Code seulement ; lu au plus toutes les 2 min. */
+  ai_usage: { args: { ai: AiId; refresh?: boolean }; result: ProviderUsage | null };
   chat_session_delete: { args: { id: string }; result: null };
+  /** Image collée enregistrée dans un dossier temporaire ; chemin absolu, à joindre (`attachments`). */
+  attachment_save: { args: { name: string | null; mime: string; data: string }; result: string };
+  /** Fichiers copiés dans le dossier d'une conversation ; chemins relatifs, pour l'IA. */
+  chat_attach: { args: { session: string; files: string[] }; result: string[] };
   // Auth
   auth_start_device_flow: { args: NoArgs; result: DeviceFlowStart };
   auth_start_web_flow: { args: NoArgs; result: WebFlowStart };

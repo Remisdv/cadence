@@ -450,6 +450,10 @@ pub struct AcpStream {
     tools: HashMap<String, ToolState>,
     /// Historique rejoué par `session/load` : ignoré.
     pub replaying: bool,
+    /// Contexte annoncé par `usage_update` (`used`, `size`), stable depuis juin 2026.
+    context: Option<(u32, Option<u32>)>,
+    /// Jetons des appels du tour (`token_usage`, brouillon du protocole) : entrée, sortie, cache.
+    turn_tokens: [u32; 3],
 }
 
 fn str_of<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -477,6 +481,8 @@ impl AcpStream {
             thought: String::new(),
             tools: HashMap::new(),
             replaying: false,
+            context: None,
+            turn_tokens: [0; 3],
         }
     }
 
@@ -520,6 +526,22 @@ impl AcpStream {
 
     fn update(&mut self, update: &Value) -> Vec<AiEvent> {
         match str_of(update, "sessionUpdate") {
+            Some("usage_update") => {
+                let used = super::events::saturating_u32(update.get("used"));
+                let size = update.get("size").and_then(Value::as_u64).map(|n| u32::try_from(n).unwrap_or(u32::MAX));
+                if used > 0 {
+                    self.context = Some((used, size));
+                }
+                Vec::new()
+            }
+            Some("token_usage") => {
+                let usage = update.get("usage").unwrap_or(&Value::Null);
+                let n = |k: &str| super::events::saturating_u32(usage.get(k));
+                for (slot, value) in self.turn_tokens.iter_mut().zip([n("inputTokens"), n("outputTokens"), n("cachedReadTokens")]) {
+                    *slot = slot.saturating_add(value);
+                }
+                Vec::new()
+            }
             Some("agent_message_chunk") => {
                 let Some(text) = content_text(update.get("content")).filter(|t| !t.is_empty()) else { return Vec::new() };
                 let mut events: Vec<AiEvent> = self.flush_thought().into_iter().collect();
@@ -692,9 +714,21 @@ impl AcpStream {
         self.tools.clear();
         match result {
             Ok(value) => {
+                let mut tokens = std::mem::take(&mut self.turn_tokens);
                 if let Some(usage) = value.get("usage").filter(|u| u.is_object()) {
                     let n = |k: &str| super::events::saturating_u32(usage.get(k));
-                    events.push(AiEvent::Usage { input_tokens: n("inputTokens"), output_tokens: n("outputTokens"), cost_usd: None });
+                    tokens = [n("inputTokens"), n("outputTokens"), n("cachedReadTokens")];
+                }
+                let context = self.context.take();
+                if tokens[0] > 0 || tokens[1] > 0 || context.is_some() {
+                    events.push(AiEvent::Usage {
+                        input_tokens: tokens[0],
+                        output_tokens: tokens[1],
+                        cost_usd: None,
+                        cached_tokens: (tokens[2] > 0).then_some(tokens[2]),
+                        context_tokens: context.map(|c| c.0),
+                        context_window: context.and_then(|c| c.1),
+                    });
                 }
                 let stop = str_of(&value, "stopReason").unwrap_or("end_turn");
                 let completed = |ok, interrupted, error| AiEvent::TurnCompleted { ok, interrupted, error, duration_ms };

@@ -109,10 +109,21 @@ pub fn text_input(text: &str) -> Value {
 /// État d'un fil : jetons du dernier tour, erreur définitive vue avant `turn/completed`.
 #[derive(Debug, Default)]
 pub struct CodexStream {
-    usage: Option<(u32, u32)>,
+    /// Jetons du fil vus au dernier `thread/tokenUsage/updated` du tour en cours.
+    usage: Option<CodexUsage>,
+    /// Totaux du fil à la fin du tour précédent (le tour compte la différence).
+    base: Option<[u32; 3]>,
     error_sent: bool,
     /// Fichiers de chaque modification en cours (`item/started` de type `fileChange`).
     file_changes: std::collections::HashMap<String, Vec<String>>,
+}
+
+/// Totaux du fil (`[entrée, sortie, cache]`), dernier appel et fenêtre du modèle.
+#[derive(Debug, Clone, Copy, Default)]
+struct CodexUsage {
+    total: [u32; 3],
+    context: u32,
+    window: Option<u32>,
 }
 
 fn str_of<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -322,11 +333,24 @@ impl CodexStream {
                 vec![AiEvent::Plan { items }]
             }
             "thread/tokenUsage/updated" => {
-                let last = params.pointer("/tokenUsage/last");
-                if let Some(last) = last {
-                    let n = |k: &str| super::events::saturating_u32(last.get(k));
-                    self.usage = Some((n("inputTokens"), n("outputTokens")));
+                let n = |v: Option<&Value>, k: &str| super::events::saturating_u32(v.and_then(|v| v.get(k)));
+                let (total, last) = (params.pointer("/tokenUsage/total"), params.pointer("/tokenUsage/last"));
+                let total = match total {
+                    Some(_) => [n(total, "inputTokens"), n(total, "outputTokens"), n(total, "cachedInputTokens")],
+                    // Ancien protocole : seul `last` est connu.
+                    None => [n(last, "inputTokens"), n(last, "outputTokens"), n(last, "cachedInputTokens")],
+                };
+                // Fil repris : ce qui précède le premier appel vu appartient aux tours d'avant.
+                if self.base.is_none() {
+                    let first = [n(last, "inputTokens"), n(last, "outputTokens"), n(last, "cachedInputTokens")];
+                    self.base = Some([0, 1, 2].map(|i| total[i].saturating_sub(first[i])));
                 }
+                let window = params
+                    .pointer("/tokenUsage/modelContextWindow")
+                    .and_then(Value::as_u64)
+                    .map(|w| u32::try_from(w).unwrap_or(u32::MAX));
+                let context = n(last, "inputTokens").saturating_add(n(last, "outputTokens"));
+                self.usage = Some(CodexUsage { total, context, window });
                 Vec::new()
             }
             "error" => {
@@ -353,8 +377,18 @@ impl CodexStream {
                 let status = str_of(turn, "status").unwrap_or("completed");
                 let error = turn.get("error").filter(|e| !e.is_null());
                 let mut events = Vec::new();
-                if let Some((input_tokens, output_tokens)) = self.usage.take() {
-                    events.push(AiEvent::Usage { input_tokens, output_tokens, cost_usd: None });
+                if let Some(usage) = self.usage.take() {
+                    let base = self.base.unwrap_or_default();
+                    let turn = [0, 1, 2].map(|i| usage.total[i].saturating_sub(base[i]));
+                    self.base = Some(usage.total);
+                    events.push(AiEvent::Usage {
+                        input_tokens: turn[0],
+                        output_tokens: turn[1],
+                        cost_usd: None,
+                        cached_tokens: (turn[2] > 0).then_some(turn[2]),
+                        context_tokens: (usage.context > 0).then_some(usage.context),
+                        context_window: usage.window,
+                    });
                 }
                 if status == "failed" && !self.error_sent {
                     let error = error.cloned().unwrap_or(json!({ "message": "Le tour a échoué." }));

@@ -284,12 +284,34 @@ pub enum AiEvent {
         #[ts(type = "unknown")]
         data: Option<Value>,
     },
-    Usage { input_tokens: u32, output_tokens: u32, cost_usd: Option<f64> },
+    /// Tokens d'un tour. `input_tokens` compte aussi les lectures du cache.
+    Usage {
+        input_tokens: u32,
+        output_tokens: u32,
+        cost_usd: Option<f64>,
+        /// Part de `input_tokens` lue dans le cache du fournisseur (bien moins chère).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        cached_tokens: Option<u32>,
+        /// Taille du contexte à la fin du tour : ce que le prochain message relira.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        context_tokens: Option<u32>,
+        /// Fenêtre de contexte du modèle.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        context_window: Option<u32>,
+    },
     TurnCompleted { ok: bool, interrupted: bool, error: Option<String>, duration_ms: u32 },
     Error { kind: AiErrorKind, message: String },
 }
 
 impl AiEvent {
+    /// Tokens d'un tour, sans détail du cache ni du contexte.
+    pub fn usage(input_tokens: u32, output_tokens: u32, cost_usd: Option<f64>) -> Self {
+        AiEvent::Usage { input_tokens, output_tokens, cost_usd, cached_tokens: None, context_tokens: None, context_window: None }
+    }
+
     /// Question(s) de l'IA, avec le résumé `text` / `options` (anciens lecteurs).
     pub fn question(request: String, questions: Vec<AiQuestion>) -> Self {
         let text = questions.iter().map(|q| q.question.as_str()).collect::<Vec<_>>().join("\n");

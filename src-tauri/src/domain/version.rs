@@ -222,6 +222,13 @@ pub fn days_between(from: &str, to: &str) -> Option<i64> {
     Some(day(to)? - day(from)?)
 }
 
+/// Instant `secs` (secondes depuis 1970, UTC), `YYYY-MM-DDTHH:MM:SSZ`.
+pub fn iso_from_epoch(secs: i64) -> String {
+    let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
+    let s = secs.rem_euclid(86_400);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", s / 3600, s % 3600 / 60, s % 60)
+}
+
 /// Instant présent (UTC), `YYYY-MM-DDTHH:MM:SSZ`.
 pub fn now_iso() -> String {
     let secs = std::time::SystemTime::now()

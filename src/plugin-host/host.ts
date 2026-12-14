@@ -112,7 +112,10 @@ export function hostApi(plugin: Pick<InstalledPluginView, "id" | "name">): HostA
     reposSelect: async (repo) => {
       const current = (await call("app_settings_get")).trackedRepos[id] ?? [];
       const saved = await call("app_settings_set", {
-        patch: { trackedRepos: { [id]: activateRepo(current, repo) }, repoSelection: { [id]: repo } },
+        patch: {
+          trackedRepos: { [id]: activateRepo(current, repo) },
+          repoSelection: { [id]: repo },
+        },
       });
       return saved.trackedRepos[id] ?? [];
     },
@@ -140,9 +143,17 @@ export function hostApi(plugin: Pick<InstalledPluginView, "id" | "name">): HostA
         });
       return status;
     },
-    runAction: async (action, context, ai) => {
+    runAction: async (action, context, ai, images = []) => {
+      // Images collées dans le plugin : écrites sur le disque, puis jointes à la conversation.
+      const attachments = await Promise.all(images.map((image) => call("attachment_save", image)));
       const result = await call("action_run", {
-        input: { plugin: id, action, context, ...(ai ? { ai: ai as AiId } : {}) },
+        input: {
+          plugin: id,
+          action,
+          context,
+          ...(ai ? { ai: ai as AiId } : {}),
+          ...(attachments.length > 0 ? { attachments } : {}),
+        },
       });
       pluginRuns.set(result.session, id);
       // Mode chat : la conversation s'ouvre dans le shell.

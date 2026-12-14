@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
+    ai::saving::TokenSaving,
     auth::cli::CliTool,
     domain::project::ProjectState,
     error::{AppError, AppResult},
@@ -154,6 +155,8 @@ pub struct AppSettings {
     /// Service `repos` : clone local désigné par l'utilisateur, par dépôt (`owner/name` en
     /// minuscules → dossier). Écrit seulement par `repos_link`, après vérification du clone.
     pub repo_clones: BTreeMap<String, String>,
+    /// Économie de tokens : options par défaut des conversations.
+    pub token_saving: TokenSaving,
     #[serde(skip_serializing_if = "Legacy::is_empty")]
     #[ts(skip)]
     pub legacy: Legacy,
@@ -175,6 +178,7 @@ impl Default for AppSettings {
             tracked_repos: BTreeMap::new(),
             repo_selection: BTreeMap::new(),
             repo_clones: BTreeMap::new(),
+            token_saving: TokenSaving::default(),
             legacy: Legacy::default(),
         }
     }
@@ -203,6 +207,9 @@ impl AppSettings {
     pub fn apply(&mut self, patch: AppSettingsPatch) -> AppResult<()> {
         if let Some(onboarded) = patch.onboarded {
             self.onboarded = onboarded;
+        }
+        if let Some(saving) = patch.token_saving {
+            self.token_saving = saving;
         }
         if let Some(ai) = patch.default_ai {
             self.default_ai = Some(ai);
@@ -346,6 +353,8 @@ pub struct AppSettingsPatch {
     /// Dépôt actif d'un plugin ; `null` = le premier dépôt suivi.
     #[ts(optional, type = "Record<string, string | null>")]
     pub repo_selection: Option<BTreeMap<String, Option<String>>>,
+    /// Options d'économie de tokens (remplacées en entier).
+    pub token_saving: Option<TokenSaving>,
 }
 
 /// État de l'app au démarrage : choisit l'écran de départ.

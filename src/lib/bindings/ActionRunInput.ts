@@ -9,4 +9,9 @@ context: Record<string, unknown> | null,
 /**
  * IA imposée par le clic (« Lancer avec… »).
  */
-ai?: AiId, };
+ai?: AiId, 
+/**
+ * Fichiers joints (chemins absolus, ex. images collées dans le plugin et enregistrées par
+ * `attachment_save`), copiés dans le dossier de la conversation.
+ */
+attachments?: Array<string>, };
