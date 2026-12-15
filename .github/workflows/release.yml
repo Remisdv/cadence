@@ -1,8 +1,8 @@
 # Release : lancée À LA MAIN (Actions › Release › Run workflow, « Use workflow from » = le tag,
 # ex. `v1.0.0`), jamais automatiquement, pour économiser les minutes GitHub Actions : pendant le
-# développement, chacun construit l'app depuis les sources (README). Cadence est Windows only :
-# construit l'installeur Windows, le signe quand les secrets sont présents, signe les paquets de
-# mise à jour et publie une release GitHub EN BROUILLON avec `latest.json` pour l'updater.
+# développement, chacun construit l'app depuis les sources (README). Construit Windows (installeur,
+# signé quand les secrets sont présents) et Linux (AppImage, .deb), signe les paquets de mise à
+# jour et publie une release GitHub EN BROUILLON avec `latest.json` pour l'updater.
 #
 # Rien n'est publié automatiquement : la release ne devient visible (et l'updater ne la voit)
 # qu'une fois publiée à la main. Secrets et procédure : docs/release.md.
@@ -103,9 +103,18 @@ jobs:
           - name: Windows x64
             platform: windows-latest
             args: ""
+          - name: Linux x64
+            platform: ubuntu-22.04
+            args: ""
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Dépendances système (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libdbus-1-dev pkg-config
 
       - uses: pnpm/action-setup@v4
         with:

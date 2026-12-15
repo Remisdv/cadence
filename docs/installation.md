@@ -1,6 +1,6 @@
 # Installation
 
-Cadence fonctionne sous **Windows 10 / 11 (x64)**. L'installeur est publié sur la page des
+Cadence fonctionne sous **Windows 10 / 11 (x64)** ; une version **Linux x64** (AppImage, .deb) est aussi publiée. L'installeur est publié sur la page des
 [releases GitHub de Cadence](https://github.com/RemiSDV/cadence/releases) :
 `Cadence_<version>_x64-setup.exe` (recommandé) ou `Cadence_<version>_x64_en-US.msi`.
 

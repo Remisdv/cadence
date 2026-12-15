@@ -9,7 +9,7 @@ Deux workflows GitHub Actions :
   Aucun secret.
 - **`release.yml`** — **lancé à la main** (Actions › Release › Run workflow, en choisissant le
   tag `vX.Y.Z` dans « Use workflow from ») pour économiser les minutes : vérifie les versions et les clés, crée un **brouillon**
-  de release, construit Windows x64 avec `tauri-apps/tauri-action`, signe, et dépose dans le
+  de release, construit Windows x64 et Linux x64 (AppImage, .deb) avec `tauri-apps/tauri-action`, signe, et dépose dans le
   brouillon les installeurs,
   leurs signatures de mise à jour et `latest.json`. **Rien n'est publié automatiquement.**
 
