@@ -28,8 +28,21 @@ pub fn content_security_policy() -> String {
     format!(
         "default-src 'none'; script-src {o} 'unsafe-inline'; style-src {o} 'unsafe-inline'; \
          img-src {o} data: blob: https:; font-src {o} data:; media-src {o} blob:; connect-src 'none'; \
-         frame-src 'none'; form-action 'none'; base-uri 'none'"
+         frame-src {o}; form-action 'none'; base-uri 'none'"
     )
+}
+
+/// CSP d'une page « bac à sable » d'un plugin (`*.sandbox.html`), faite pour afficher du HTML
+/// qui n'est pas le sien (maquette, page importée) : origine opaque imposée (directive
+/// `sandbox`, même si l'iframe l'oublie), scripts, styles, polices et images publics permis
+/// (CDN : Tailwind, icônes, Google Fonts…), mais aucune connexion (`connect-src 'none'`).
+pub const SANDBOX_CSP: &str = "sandbox allow-scripts; default-src 'none'; \
+     script-src 'unsafe-inline' 'unsafe-eval' https: data: blob:; style-src 'unsafe-inline' https: data: blob:; \
+     font-src https: data: blob:; img-src https: data: blob:; media-src https: data: blob:; connect-src 'none'; \
+     frame-src 'none'; form-action 'none'; base-uri 'none'";
+
+fn is_sandbox_page(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.to_ascii_lowercase().ends_with(".sandbox.html"))
 }
 
 /// Type MIME d'après l'extension.
@@ -105,7 +118,7 @@ pub fn respond(registry: &PluginRegistry, request: &http::Request<Vec<u8>>) -> h
         Some((path, body)) => builder
             .status(200)
             .header("Content-Type", mime_type(&path))
-            .header("Content-Security-Policy", content_security_policy())
+            .header("Content-Security-Policy", if is_sandbox_page(&path) { SANDBOX_CSP.to_string() } else { content_security_policy() })
             .body(body),
         None => builder.status(404).header("Content-Type", "text/plain; charset=utf-8").body(b"Introuvable".to_vec()),
     }
@@ -129,6 +142,7 @@ mod tests {
         )
         .unwrap();
         fs::write(dir.join("ui").join("index.html"), "<html></html>").unwrap();
+        fs::write(dir.join("ui").join("viewer.sandbox.html"), "<html></html>").unwrap();
         fs::write(dir.join("ui").join("assets").join("app un.js"), "export {}").unwrap();
         fs::write(dir.join("secret.txt"), "hors de ui").unwrap();
         let registry = PluginRegistry::load(root.join("plugins"), "0.3.0");
@@ -172,6 +186,12 @@ mod tests {
         assert_eq!(page.headers()["Access-Control-Allow-Origin"], "*");
         let csp = page.headers()["Content-Security-Policy"].to_str().unwrap();
         assert!(csp.contains("connect-src 'none'") && csp.contains(plugin_origin()));
+        assert!(csp.contains(&format!("frame-src {}", plugin_origin())), "{csp}");
+        // Page bac à sable : origine opaque imposée, CDN permis, aucune connexion.
+        let sandbox = respond(&registry, &request("/journal/0.1.0/viewer.sandbox.html"));
+        let csp = sandbox.headers()["Content-Security-Policy"].to_str().unwrap();
+        assert!(csp.starts_with("sandbox allow-scripts;") && csp.contains("script-src 'unsafe-inline' 'unsafe-eval' https:"));
+        assert!(csp.contains("connect-src 'none'") && !csp.contains("allow-same-origin"));
         let missing = respond(&registry, &request("/journal/0.1.0/../secret.txt"));
         assert_eq!(missing.status(), 404);
         assert_eq!(mime_type(Path::new("a.MJS")), "text/javascript; charset=utf-8");

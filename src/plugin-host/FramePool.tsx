@@ -6,6 +6,10 @@
  * Déplacer une iframe dans le DOM la recharge : le pool vit donc à la racine de l'app et
  * pose chaque iframe en position fixe sur l'emplacement que la vue du plugin réserve
  * (`PluginFrameSlot`).
+ *
+ * Plein écran : une iframe a le droit de passer un de ses éléments en plein écran (API
+ * Fullscreen) ; la fenêtre de Cadence suit, pour que l'élément occupe tout l'écran (sans barre
+ * de titre ni barre des tâches), et revient à sa taille à la sortie (Échap).
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
@@ -81,7 +85,23 @@ export function PluginFrameSlot({ plugin, view, params }: { plugin: string } & R
 }
 
 /** Racine du pool, montée une fois (App). */
+/** La fenêtre passe en plein écran tant qu'un élément d'une iframe de plugin l'est. */
+function useWindowFullscreen() {
+  useEffect(() => {
+    if (isMockIpc) return;
+    const sync = () => {
+      const on = document.fullscreenElement !== null;
+      void import("@tauri-apps/api/window")
+        .then(({ getCurrentWindow }) => getCurrentWindow().setFullscreen(on))
+        .catch(() => {});
+    };
+    document.addEventListener("fullscreenchange", sync);
+    return () => document.removeEventListener("fullscreenchange", sync);
+  }, []);
+}
+
 export function FramePool() {
+  useWindowFullscreen();
   const plugins = usePlugins().data ?? [];
   const opened = useFrames((s) => s.opened);
   const usable = useMemo(
@@ -188,7 +208,7 @@ function ManagedFrame({ plugin }: { plugin: InstalledPluginView }) {
       src={isMockIpc ? undefined : pluginUrl(plugin)}
       srcDoc={isMockIpc ? (srcDoc ?? "") : undefined}
       sandbox="allow-scripts allow-forms allow-modals allow-downloads"
-      allow="clipboard-read; clipboard-write"
+      allow="clipboard-read; clipboard-write; fullscreen"
       className="fixed border-0 bg-bg"
       style={{
         left: box.left,
