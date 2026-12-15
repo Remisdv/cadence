@@ -143,6 +143,18 @@ pub fn run() {
             match opened {
                 Ok(store) => {
                     let service = chat::ChatService::new(store, config, locate, skills, gateway_access, chat_events);
+                    if let Some(gateway) = &state.gateway {
+                        let weak = Arc::downgrade(&service);
+                        gateway.context().set_subchats(Arc::new(move |caller, tool, args| {
+                            let weak = weak.clone();
+                            Box::pin(async move {
+                                match weak.upgrade() {
+                                    Some(service) => service.subchat_tool(&caller, &tool, args).await,
+                                    None => Err("Le chat de Cadence est fermé.".into()),
+                                }
+                            })
+                        }));
+                    }
                     let settings = state.settings.clone();
                     service.set_saving_source(Arc::new(move || settings.get().token_saving));
                     tauri::async_runtime::spawn(chat::run_idle_closer(
@@ -227,6 +239,7 @@ pub fn run() {
             commands::chat::plugin_conversations,
             commands::chat::plugin_conversation_get,
             commands::chat::chat_send,
+            commands::chat::chat_delegate,
             commands::chat::chat_models,
             commands::chat::chat_interrupt,
             commands::chat::attachment_save,

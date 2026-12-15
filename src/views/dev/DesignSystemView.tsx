@@ -67,6 +67,16 @@ import { SessionConsole } from "@/components/domain/SessionConsole";
 import { ChatThread } from "@/components/domain/ChatThread";
 import { ChatModeMenu } from "@/components/domain/ChatModeMenu";
 import { ChatSavingMenu, HeavyContextNotice, UsagePill } from "@/components/domain/ChatSaving";
+import {
+  AiBadge,
+  BriefCard,
+  DelegatedCard,
+  OrchestratorChip,
+  ReportCard,
+  SubchatApproval,
+  SubchatCard,
+  SubchatTreeRow,
+} from "@/components/domain/Subchats";
 import { ChatModelMenu } from "@/components/domain/ChatContextMenus";
 import { ToastCard } from "@/components/ui/Toaster";
 import { buildThread } from "@/lib/domain/chat";
@@ -375,6 +385,80 @@ export default function DesignSystemView() {
                 onApprove={() => {}}
               />
             </Card>
+          </div>
+        </Section>
+
+        <Section title="Chat orchestrateur : sous-chats (tableau, carte « Délégué », compte rendu, accord remonté, arbre)">
+          <div className="flex flex-wrap items-start gap-4">
+            <div className="flex w-[352px] flex-col gap-2.5 rounded-card border border-line bg-panel p-3.5">
+              <SubchatApproval
+                from="Front : bouton"
+                title="Bash : pnpm add @react-pdf/renderer"
+                command="pnpm add @react-pdf/renderer"
+                scope="commande pnpm"
+                onDecide={() => {}}
+              />
+              <SubchatCard
+                title="API : route /factures/:id.pdf"
+                ai="claude-code"
+                model="Sonnet 5.5"
+                state="running"
+                activity="pnpm test factures"
+                where="worktree propre · desktop"
+                tokens="41 k"
+                time="6 min"
+                progress={null}
+                selected
+              />
+              <SubchatCard
+                title="Revue de sécurité"
+                ai="grok"
+                model="grok-5"
+                state="idle"
+                activity="3 remarques renvoyées à l'orchestrateur"
+                where="sans code"
+                tokens="117 k"
+                time="9 min"
+                progress={100}
+              />
+            </div>
+            <div className="flex w-[480px] flex-col gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <OrchestratorChip count={4} />
+                {(["claude-code", "codex", "grok", "opencode"] as const).map((ai) => (
+                  <AiBadge key={ai} ai={ai} />
+                ))}
+                <AiBadge ai="codex" full />
+              </div>
+              <DelegatedCard
+                title="Front : bouton « Télécharger le PDF »"
+                ai="codex"
+                state="waiting-approval"
+                onClick={() => {}}
+              />
+              <DelegatedCard
+                title="Tests e2e des factures"
+                ai="claude-code"
+                state="failed"
+                onClick={() => {}}
+              />
+              <BriefCard task="Ajoute GET /factures/:id.pdf : droits du client vérifiés, tests unitaires." />
+              <ReportCard
+                report={{
+                  title: "Revue de sécurité",
+                  id: "c0c",
+                  state: "terminé",
+                  body: "Trois remarques : **IDOR**, en-têtes, taille maximale.",
+                }}
+                ai="grok"
+                onOpen={() => {}}
+              />
+              <div className="ml-[14px] flex w-[220px] flex-col gap-px border-l border-line2 pl-1.5">
+                <SubchatTreeRow title="API : route PDF" ai="claude-code" state="running" />
+                <SubchatTreeRow title="Front : bouton" ai="codex" state="waiting-approval" active />
+                <SubchatTreeRow title="Revue sécurité" ai="grok" state="idle" />
+              </div>
+            </div>
           </div>
         </Section>
 

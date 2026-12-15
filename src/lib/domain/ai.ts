@@ -1,5 +1,5 @@
 /** IA de code pilotées par Cadence 2 : libellés affichés (plan § 4). */
-import type { AiId, ToolInfo } from "@/lib/types";
+import type { AiErrorKind, AiId, ToolInfo } from "@/lib/types";
 
 export const aiLabels: Record<AiId, { name: string }> = {
   "claude-code": { name: "Claude Code" },
@@ -42,4 +42,25 @@ export function aiRailState(
     case "error":
       return { label: "détection en échec", tone: "amber" };
   }
+}
+
+const AUTH_WORDS = [
+  "authenticat",
+  "oauth",
+  "not logged in",
+  "/login",
+  " login",
+  "log in",
+  "session expired",
+  "token expired",
+  "unauthorized",
+  "invalid api key",
+  "n'est pas connecté",
+];
+
+/** Erreur due à une connexion de la CLI expirée ou absente (type, sinon mots du message). */
+export function isAuthError(kind: AiErrorKind | null | undefined, message?: string | null) {
+  if (kind === "auth") return true;
+  const text = (message ?? "").toLowerCase();
+  return AUTH_WORDS.some((w) => text.includes(w));
 }

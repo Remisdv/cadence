@@ -49,6 +49,8 @@ function session(id: string, title: string, minutesAgo: number, origin = "user")
     economy: true,
     work: "auto",
     repos: [],
+    parent: null,
+    delegation: null,
   };
 }
 
@@ -742,4 +744,14 @@ export function newChat(
   return row;
 }
 
-export { record as recordMockChatEvent };
+/** Demande d'accord simulée qui attend la réponse de l'utilisateur (`chat_approve`). */
+export function waitMockApproval(session: string, request: string): Promise<ApprovalDecision> {
+  return new Promise((resolve) => pendingApprovals.set(request, { session, resolve }));
+}
+
+export {
+  record as recordMockChatEvent,
+  setState as setMockChatState,
+  session as mockSessionRow,
+  sleep as mockSleep,
+};

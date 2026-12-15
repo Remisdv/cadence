@@ -5,6 +5,7 @@ import type { ChatMode } from "./ChatMode";
 import type { ChatPermissions } from "./ChatPermissions";
 import type { ChatState } from "./ChatState";
 import type { ChatWork } from "./ChatWork";
+import type { Delegation } from "./Delegation";
 
 export type ChatSessionRow = { id: string, title: string, ai: AiId, 
 /**
@@ -46,4 +47,12 @@ work: ChatWork,
  * Dépôts suivis (`owner/name`) choisis dans le composeur : chacun reçoit un worktree propre
  * à la conversation, ouvert à l'IA dès le tour suivant.
  */
-repos: Array<string>, };
+repos: Array<string>, 
+/**
+ * Conversation orchestratrice d'un sous-chat.
+ */
+parent: string | null, 
+/**
+ * Délégation d'un sous-chat (worktree, compte rendu).
+ */
+delegation: Delegation | null, };

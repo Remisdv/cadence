@@ -39,7 +39,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     repos TEXT,
     chosen_model TEXT,
     economy INTEGER NOT NULL DEFAULT 1,
-    work TEXT
+    work TEXT,
+    parent_id TEXT,
+    delegation TEXT
 );
 CREATE TABLE IF NOT EXISTS events (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -108,6 +110,30 @@ pub fn origin_action(origin: &str) -> Option<(&str, &str)> {
     origin.strip_prefix("action:")?.split_once('/')
 }
 
+/// Code d'un sous-chat : son propre worktree (branche à lui), celui de l'orchestrateur, ou
+/// aucun dépôt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum SubCode {
+    #[default]
+    Own,
+    Parent,
+    None,
+}
+
+/// Délégation d'un sous-chat par son orchestrateur (conversation parente).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Delegation {
+    pub code: SubCode,
+    /// Le résultat de chaque tour terminé revient à l'orchestrateur.
+    pub report: bool,
+    /// Lancé par l'IA orchestratrice (`cadence__subchat_start`), sinon par l'utilisateur.
+    pub by_ai: bool,
+}
+
 /// Filtre de la liste des conversations. Sans `group` ni `hidden`, les conversations cachées
 /// sont exclues.
 #[derive(Debug, Clone, Copy, Default)]
@@ -157,6 +183,10 @@ pub struct ChatSessionRow {
     #[serde(skip)]
     #[ts(skip)]
     pub context: Option<Value>,
+    /// Conversation orchestratrice d'un sous-chat.
+    pub parent: Option<String>,
+    /// Délégation d'un sous-chat (worktree, compte rendu).
+    pub delegation: Option<Delegation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -232,6 +262,8 @@ impl ChatStore {
             ("chosen_model", "TEXT"),
             ("economy", "INTEGER NOT NULL DEFAULT 1"),
             ("work", "TEXT"),
+            ("parent_id", "TEXT"),
+            ("delegation", "TEXT"),
         ] {
             let present: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = ?")
                 .bind(column)
@@ -243,14 +275,15 @@ impl ChatStore {
             }
         }
         sqlx::query("CREATE INDEX IF NOT EXISTS sessions_group ON sessions(group_id)").execute(&pool).await?;
+        sqlx::query("CREATE INDEX IF NOT EXISTS sessions_parent ON sessions(parent_id)").execute(&pool).await?;
         Ok(Self { pool })
     }
 
     pub async fn create(&self, session: &ChatSessionRow) -> AppResult<()> {
         sqlx::query(
             "INSERT INTO sessions (id, title, ai, model, native_id, origin, mode, permissions, state, created_at, updated_at,
-                                   group_id, group_label, hidden, context, repos, chosen_model, economy, work)
-             VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                   group_id, group_label, hidden, context, repos, chosen_model, economy, work, parent_id, delegation)
+             VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&session.id)
         .bind(&session.title)
@@ -270,6 +303,8 @@ impl ChatStore {
         .bind(&session.chosen_model)
         .bind(session.economy)
         .bind(session.work.as_str())
+        .bind(&session.parent)
+        .bind(session.delegation.as_ref().and_then(|d| serde_json::to_string(d).ok()))
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -304,6 +339,8 @@ impl ChatStore {
                 .unwrap_or_default(),
             // Un contexte abîmé est ignoré, pas bloquant.
             context: row.try_get::<Option<String>, _>("context")?.and_then(|text| serde_json::from_str(&text).ok()),
+            parent: row.try_get("parent_id")?,
+            delegation: row.try_get::<Option<String>, _>("delegation")?.and_then(|text| serde_json::from_str(&text).ok()),
         })
     }
 
@@ -409,6 +446,13 @@ impl ChatStore {
         self.get(id).await
     }
 
+    /// Sous-chats d'une conversation, du plus ancien au plus récent.
+    pub async fn children(&self, parent: &str) -> AppResult<Vec<ChatSessionRow>> {
+        let rows =
+            sqlx::query("SELECT * FROM sessions WHERE parent_id = ? ORDER BY created_at, id").bind(parent).fetch_all(&self.pool).await?;
+        rows.iter().map(Self::row).collect()
+    }
+
     pub async fn delete(&self, id: &str) -> AppResult<()> {
         sqlx::query("DELETE FROM events WHERE session_id = ?").bind(id).execute(&self.pool).await?;
         sqlx::query("DELETE FROM sessions WHERE id = ?").bind(id).execute(&self.pool).await?;
@@ -495,6 +539,8 @@ mod tests {
             work: ChatWork::Auto,
             repos: Vec::new(),
             context: None,
+            parent: None,
+            delegation: None,
         }
     }
 
@@ -506,6 +552,21 @@ mod tests {
             context: Some(serde_json::json!({ "type": "issue", "issue": 42 })),
             ..session(id)
         }
+    }
+
+    #[tokio::test]
+    async fn keeps_subchats_under_their_parent() {
+        let store = ChatStore::in_memory().await.unwrap();
+        store.create(&session("orchestrateur")).await.unwrap();
+        let delegation = Delegation { code: SubCode::Parent, report: true, by_ai: true };
+        let child = ChatSessionRow { parent: Some("orchestrateur".into()), delegation: Some(delegation.clone()), ..session("api") };
+        store.create(&child).await.unwrap();
+        store.create(&ChatSessionRow { parent: Some("orchestrateur".into()), ..session("front") }).await.unwrap();
+        let children = store.children("orchestrateur").await.unwrap();
+        assert_eq!(children.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["api", "front"]);
+        assert_eq!(children[0].delegation, Some(delegation), "délégation relue");
+        assert!(store.children("api").await.unwrap().is_empty());
+        assert_eq!(store.get("orchestrateur").await.unwrap().parent, None);
     }
 
     #[tokio::test]

@@ -15,6 +15,7 @@ import type {
   ApprovalDecision,
   AuthStatus,
   CatalogView,
+  ChatDelegateInput,
   ChatPermissions,
   ChatSendInput,
   ChatSendResult,
@@ -144,6 +145,8 @@ export interface Commands {
   /** Pont de l'iframe (`conversations.get`, `.open`) : sans sorties d'outils ; un autre plugin : introuvable. */
   plugin_conversation_get: { args: { plugin: string; id: string }; result: ConversationDetail };
   chat_send: { args: { input: ChatSendInput }; result: ChatSendResult };
+  /** Sous-chat d'une conversation (« Déléguer ») : tâche, IA, modèle, worktree ; consigne envoyée. */
+  chat_delegate: { args: { input: ChatDelegateInput }; result: ChatSessionRow };
   /** Modèles proposés pour une IA, lus auprès de sa CLI (cache d'une heure ; `refresh` relit). */
   chat_models: { args: { ai: AiId; refresh?: boolean }; result: AiModels };
   chat_interrupt: { args: { session: string }; result: null };

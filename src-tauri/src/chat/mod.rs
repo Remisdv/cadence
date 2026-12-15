@@ -42,6 +42,7 @@
 
 pub mod conversations;
 pub mod store;
+pub mod subchats;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -442,6 +443,10 @@ pub struct ChatService {
     stopping: StdMutex<HashSet<String>>,
     /// Réglages d'économie de tokens ; sans source (tests), tout est désactivé.
     saving: StdMutex<Option<SavingSource>>,
+    /// Comptes rendus de sous-chats pas encore lus par chaque orchestrateur (ids des sous-chats).
+    reports: StdMutex<HashMap<String, Vec<String>>>,
+    /// Réveille `cadence__subchat_wait` à chaque fin de tour d'un sous-chat.
+    subchat_done: tokio::sync::Notify,
 }
 
 /// Titre d'une conversation : la première ligne du premier message, 60 caractères au plus.
@@ -483,6 +488,8 @@ impl ChatService {
             models: ModelCatalog::default(),
             stopping: StdMutex::default(),
             saving: StdMutex::default(),
+            reports: StdMutex::default(),
+            subchat_done: tokio::sync::Notify::new(),
         })
     }
 
@@ -687,6 +694,8 @@ impl ChatService {
                     work: input.work.unwrap_or_default(),
                     repos,
                     context: None,
+                    parent: None,
+                    delegation: None,
                 };
                 self.store.create(&row).await?;
                 row.id
@@ -778,6 +787,8 @@ impl ChatService {
             work: ChatWork::Auto,
             repos: Vec::new(),
             context: start.context,
+            parent: None,
+            delegation: None,
         };
         let copied = copy_attachments(&self.config.sessions_root.join(&row.id), &start.attachments)?;
         let prompt = with_attachments(&start.prompt, &copied);
@@ -990,6 +1001,11 @@ impl ChatService {
     /// dernière annonce.
     async fn open_repos(&self, id: &str) -> AppResult<Option<String>> {
         let row = self.store.get(id).await?;
+        // Sous-chat qui partage le worktree de son orchestrateur : même tâche, même dossier.
+        let task = match (&row.parent, &row.delegation) {
+            (Some(parent), Some(d)) if d.code == store::SubCode::Parent => chat_task(parent),
+            _ => chat_task(id),
+        };
         let known = self.opened.lock().unwrap().get(id).cloned().unwrap_or_default();
         let mut opened = Vec::new();
         for repo in &row.repos {
@@ -998,7 +1014,7 @@ impl ChatService {
                 None => {
                     let service = self.repo_service()?;
                     let path = service
-                        .checkout(repo, Some(&chat_task(id)))
+                        .checkout(repo, Some(&task))
                         .await
                         .map_err(|err| AppError::Validation(format!("Dépôt {repo} non ouvert : {err}")))?;
                     if let Some(gateway) = &self.gateway {
@@ -1493,8 +1509,9 @@ async fn consume(service: Weak<ChatService>, id: String, turn: Arc<AtomicU32>, m
         {
             tracing::warn!(session = id, %err, "état du chat non enregistré");
         }
-        if matches!(state, Some(ChatState::Idle | ChatState::WaitingReply | ChatState::Failed | ChatState::Interrupted)) {
+        if let Some(state @ (ChatState::Idle | ChatState::WaitingReply | ChatState::Failed | ChatState::Interrupted)) = state {
             service.end_background(&id).await;
+            service.turn_settled(&id, state).await;
         }
     }
 }

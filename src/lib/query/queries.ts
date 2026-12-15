@@ -2,7 +2,7 @@
  * Hooks de données, un par intention métier. Les vues n'appellent jamais `call()` directement.
  */
 import { useMemo } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { call } from "@/lib/ipc/transport";
 import { buildThread } from "@/lib/domain/chat";
 import { startLog, type ToolRunLog } from "@/lib/domain/tools";
@@ -14,6 +14,7 @@ import type {
   ApprovalDecision,
   AppSettingsPatch,
   ChatPermissions,
+  ChatDelegateInput,
   ChatSendInput,
   ChatSessionDetail,
   ChatSessionRow,
@@ -395,6 +396,26 @@ export function useChatThread(id: string | null) {
   return { ...detail, items };
 }
 
+/**
+ * Fils de plusieurs conversations (sous-chats du tableau de l'orchestrateur), dans l'ordre des
+ * ids ; tenus à jour par `chat://event` comme `useChatThread`.
+ */
+export function useChatThreads(ids: string[]) {
+  const results = useQueries({
+    queries: ids.map((id) => ({
+      queryKey: keys.chatSession(id),
+      queryFn: () => call("chat_session_get", { id }),
+    })),
+  });
+  // Relu quand une des conversations change (événements ajoutés au cache).
+  const stamp = results.map((r) => `${r.dataUpdatedAt}:${r.data?.events.length ?? -1}`).join("|");
+  return useMemo(
+    () => results.map((r) => buildThread(r.data?.events ?? [], {})),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [stamp],
+  );
+}
+
 /** Envoie un message ; sans `session`, ouvre une conversation (renvoie son id). */
 export function useSendChat() {
   const qc = useQueryClient();
@@ -404,6 +425,33 @@ export function useSendChat() {
       void qc.invalidateQueries({ queryKey: keys.chatSessions() });
       void qc.invalidateQueries({ queryKey: keys.chatSession(session) });
     },
+  });
+}
+
+/** Lance un sous-chat d'une conversation (« Déléguer ») ; il apparaît sous son orchestrateur. */
+export function useDelegateChat() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ChatDelegateInput) => call("chat_delegate", { input }),
+    onSuccess: (row) => {
+      void qc.invalidateQueries({ queryKey: keys.chatSessions() });
+      void qc.invalidateQueries({ queryKey: keys.chatSession(row.id) });
+    },
+  });
+}
+
+/** Approbation d'une conversation désignée à l'appel (sous-chats, depuis leur orchestrateur). */
+export function useApproveAnyChat() {
+  return useMutation({
+    mutationFn: ({
+      session,
+      request,
+      decision,
+    }: {
+      session: string;
+      request: string;
+      decision: ApprovalDecision;
+    }) => call("chat_approve", { session, request, decision }),
   });
 }
 

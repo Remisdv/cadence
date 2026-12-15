@@ -282,6 +282,8 @@ mod tests {
             work: Default::default(),
             repos: Vec::new(),
             context: Some(json!({ "type": "issue", "issue": 42 })),
+            parent: None,
+            delegation: None,
         };
         let info = ConversationInfo::of("gestion-projet", &session, 2);
         assert_eq!((info.state, info.waiting), (ChatState::Idle, None));

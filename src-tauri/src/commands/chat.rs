@@ -18,6 +18,7 @@ use crate::{
         ChatSendInput, ChatSendResult, ChatService,
         conversations::{ConversationDetail, ConversationInfo},
         store::{ChatSessionDetail, ChatSessionRow},
+        subchats::ChatDelegateInput,
     },
     error::{AppError, AppResult},
     state::AppState,
@@ -56,6 +57,12 @@ pub async fn plugin_conversation_get(state: State<'_, AppState>, plugin: String,
 #[tauri::command]
 pub async fn chat_session_get(state: State<'_, AppState>, id: String) -> AppResult<ChatSessionDetail> {
     chat(&state)?.detail(&id).await
+}
+
+/// Lance un sous-chat d'une conversation (« Déléguer ») : tâche, IA, modèle, worktree.
+#[tauri::command]
+pub async fn chat_delegate(state: State<'_, AppState>, input: ChatDelegateInput) -> AppResult<ChatSessionRow> {
+    chat(&state)?.delegate(input, false).await
 }
 
 /// Envoie un message ; sans `session`, ouvre une conversation avec l'IA demandée (ou celle

@@ -145,6 +145,23 @@ const paths = {
       <path d="m18.3 15.4.6 1.8 1.8.6-1.8.6-.6 1.8-.6-1.8-1.8-.6 1.8-.6z" />
     </>
   ),
+  /** Orchestrateur : une conversation qui pilote des sous-chats. */
+  orchestrator: (
+    <>
+      <circle cx="12" cy="6" r="3" />
+      <circle cx="5.25" cy="18" r="3" />
+      <circle cx="18.75" cy="18" r="3" />
+      <path d="M12 9v3.75M12 12.75 6.75 15.45M12 12.75l5.25 2.7" />
+    </>
+  ),
+  /** Déléguer une tâche à un sous-chat. */
+  delegate: (
+    <>
+      <circle cx="6" cy="12" r="3" />
+      <path d="M9 12h6m0 0-3-3m3 3-3 3" />
+      <circle cx="18.75" cy="12" r="2.25" />
+    </>
+  ),
   branch: (
     <>
       <circle cx="7" cy="5.5" r="2.4" />

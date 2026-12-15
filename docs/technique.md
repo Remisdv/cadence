@@ -303,4 +303,16 @@ texte ou un nouveau rayon se déclare aussi dans `src/lib/cn.ts` pour que `cn()`
   (titre, corps) ou se rejette ; « Créer » ouvre l'issue dans son milestone avec les labels
   `agent/ceo` et `type/*` et un pied signé (« Proposée par l'agent CEO — thème : … »). Un bandeau de
   la Roadmap signale les propositions qui attendent.
+- **Chat orchestrateur et sous-chats** (`src-tauri/src/chat/subchats.rs`, `src/views/chat/Subchats.tsx`) :
+  une conversation délègue des tâches à des sous-chats (colonne `parent_id` et `delegation` de
+  `sessions`), chacun avec son IA et son modèle (ceux de l'orchestrateur par défaut). Le code se
+  choisit au lancement : worktrees propres (`chat-<sous-chat>`), worktree de l'orchestrateur
+  (`chat-<orchestrateur>`, partagé) ou aucun dépôt. L'utilisateur délègue avec « Déléguer »
+  (`chat_delegate`) ; l'IA avec les outils du cœur `cadence__subchat_start`, `_list`, `_wait`
+  (9 min au plus, réveillé à chaque fin de tour), `_result`, `_send`, `_stop`. Un sous-chat ne
+  délègue pas, 4 travaillent en même temps au plus (16 par conversation). À chaque fin de tour d'un
+  sous-chat, son dernier message part à l'orchestrateur : lu par `subchat_wait`, sinon envoyé en
+  message (`[Compte rendu du sous-chat « … » (id) : état]`) dès que l'orchestrateur est libre.
+  Interface : arbre dans la colonne, puce « Orchestrateur », cartes « Délégué » et comptes rendus
+  dans le fil, tableau « Sous-agents » (accords remontés, cartes, totaux), sous-chat ouvert à côté.
 - **À venir** : le mode hors-ligne complet et le quota (1.0.0).

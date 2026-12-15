@@ -2,6 +2,7 @@
  * Fil d'une conversation : les `AiEvent` enregistrés (et les deltas en cours) deviennent des
  * éléments affichables — bulles, cartes d'outil, lignes de console, approbations, fins de tour.
  */
+import { isDelegation } from "@/lib/domain/subchats";
 import type {
   AiErrorKind,
   AiEvent,
@@ -349,7 +350,10 @@ export function groupTurns(items: ChatItem[]): ChatTurn[] {
  * fichiers modifiés. Masquée par l'interrupteur « Commandes », elle se résume en une ligne.
  */
 export function isActivity(item: ChatItem): boolean {
-  return item.kind === "tool" || item.kind === "command" || item.kind === "file";
+  // Les cartes « Délégué » (sous-chats) restent visibles, commandes masquées ou non.
+  return (
+    (item.kind === "tool" && !isDelegation(item)) || item.kind === "command" || item.kind === "file"
+  );
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
@@ -469,7 +473,8 @@ export interface ChatBarSection<T> {
 type BarRow = Pick<
   ChatSessionRow,
   "id" | "title" | "hidden" | "group" | "mode" | "state" | "updatedAt" | "origin"
->;
+> &
+  Partial<Pick<ChatSessionRow, "parent">>;
 
 /**
  * Sections de la colonne du chat. Les conversations rattachées à un groupe (un sprint) restent
@@ -489,10 +494,19 @@ export function chatBarSections<T extends BarRow>(
   plugins: { id: string; name: string }[] = [],
 ): ChatBarSection<T>[] {
   const q = query.trim().toLowerCase();
-  const matches = (s: T) =>
+  // Les sous-chats se rangent sous leur orchestrateur (arbre de la colonne), pas à part.
+  const ids = new Set(rows.map((s) => s.id));
+  const isChild = (s: T) => !!s.parent && ids.has(s.parent);
+  const own = (s: T) =>
     !q || s.title.toLowerCase().includes(q) || !!s.group?.label.toLowerCase().includes(q);
-  const attached = rows.filter((s) => s.hidden && (q ? matches(s) : s.id === active));
-  const listed = globalConversations(rows).filter(matches);
+  const matches = (s: T) => own(s) || rows.some((c) => c.parent === s.id && own(c));
+  const top = rows.filter((s) => !isChild(s));
+  const attached = top.filter(
+    (s) =>
+      s.hidden &&
+      (q ? matches(s) : s.id === active || rows.some((c) => c.parent === s.id && c.id === active)),
+  );
+  const listed = globalConversations(top).filter(matches);
   const chats = listed.filter((s) => s.mode !== "background");
   return [
     { title: "Rattachées", rows: attached, attached: true },

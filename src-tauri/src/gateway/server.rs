@@ -53,6 +53,18 @@ pub type PluginLister = Arc<dyn Fn() -> Vec<PluginSummary> + Send + Sync>;
 /// Reçoit les demandes des outils du cœur (ouvrir une vue, rapport d'exécution).
 pub type GatewayEventSink = Arc<dyn Fn(GatewayEvent) + Send + Sync>;
 
+/// Outils `cadence__subchat_*` : (conversation appelante, outil sans préfixe, arguments), servis
+/// par le chat.
+pub type SubchatHandler = Arc<
+    dyn Fn(
+            String,
+            String,
+            rmcp::model::JsonObject,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<serde_json::Value, String>> + Send>>
+        + Send
+        + Sync,
+>;
+
 /// Délai d'un appel d'outil venant d'une IA (plan § 3.2).
 pub const AI_CALL_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -72,6 +84,8 @@ pub struct GatewayContext {
     grants: Mutex<HashMap<String, BTreeSet<PathBuf>>>,
     /// Sessions MCP connectées, prévenues quand la liste des outils change.
     peers: Mutex<Vec<Peer<RoleServer>>>,
+    /// Sous-chats (`cadence__subchat_*`), branchés au démarrage du chat.
+    subchats: OnceLock<SubchatHandler>,
 }
 
 impl GatewayContext {
@@ -87,7 +101,17 @@ impl GatewayContext {
             repos: OnceLock::new(),
             grants: Mutex::default(),
             peers: Mutex::default(),
+            subchats: OnceLock::new(),
         })
+    }
+
+    /// Branche les sous-chats (une seule fois).
+    pub fn set_subchats(&self, handler: SubchatHandler) {
+        let _ = self.subchats.set(handler);
+    }
+
+    pub fn subchats(&self) -> Option<&SubchatHandler> {
+        self.subchats.get()
     }
 
     /// Prévient les sessions connectées que la liste des outils a changé ; oublie celles qui
@@ -367,6 +391,9 @@ impl ServerHandler for GatewayHandler {
         }
         if plugin == CORE && tool == core_tools::REPO_CHECKOUT {
             return Ok(core_tools::repo_checkout(&self.context, &session, &args).await.into());
+        }
+        if plugin == CORE && tool.starts_with(core_tools::SUBCHAT_PREFIX) {
+            return Ok(core_tools::subchat(&self.context, &session, tool, args).await.into());
         }
         if plugin == CORE {
             return core_tools::call(&self.context, &session, tool, &args).map(Into::into).ok_or_else(unknown);

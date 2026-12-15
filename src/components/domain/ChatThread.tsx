@@ -13,9 +13,11 @@
  * se lisent en entier, coupées n'importe où, une fois la carte dépliée ; les sorties défilent
  * dans leur cadre ; textes et chemins se coupent au besoin (`wrap-anywhere`).
  */
-import { useState, type ClipboardEvent, type ReactNode } from "react";
+import { createContext, useContext, useState, type ClipboardEvent, type ReactNode } from "react";
 import { Icon } from "@/components/icons/Icon";
 import { Markdown } from "@/components/domain/Markdown";
+import { AiReconnectButton } from "@/components/domain/AiReconnect";
+import { isAuthError } from "@/lib/domain/ai";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
@@ -34,7 +36,10 @@ import {
 import { shortModel } from "@/lib/domain/models";
 import { imageFiles, imageMention } from "@/lib/domain/pasted";
 import { turnTokensLabel } from "@/lib/domain/tokens";
-import type { AiQuestion, ApprovalDecision, QuestionAnswer } from "@/lib/types";
+import type { AiId, AiQuestion, ApprovalDecision, QuestionAnswer } from "@/lib/types";
+
+/** IA de la conversation : « Se reconnecter » sur une erreur de connexion. */
+const ThreadAi = createContext<AiId | null>(null);
 
 type Item<K extends ChatItem["kind"]> = Extract<ChatItem, { kind: K }>;
 
@@ -56,6 +61,14 @@ export interface ChatThreadProps {
   onLink?: (href: string) => boolean;
   /** Commandes, outils et fichiers montrés (défaut) ; sinon résumés par tour. */
   showCommands?: boolean;
+  /** Rendu propre d'un appel d'outil (carte « Délégué ») ; `null` = carte d'outil ordinaire. */
+  renderTool?: (item: Item<"tool">) => ReactNode | null;
+  /** Rendu propre d'un message de l'utilisateur (compte rendu) ; `null` = bulle ordinaire. */
+  renderUser?: (text: string) => ReactNode | null;
+  /** IA de la conversation : une erreur de connexion propose « Se reconnecter ». */
+  aiId?: AiId | null;
+  /** Renvoie le dernier message quand son tour a échoué ou a été arrêté. */
+  onResend?: (text: string) => void;
 }
 
 export function ChatThread({
@@ -68,25 +81,34 @@ export function ChatThread({
   onPasteImage,
   onLink,
   showCommands = true,
+  renderTool,
+  renderUser,
+  aiId = null,
+  onResend,
 }: ChatThreadProps) {
   const turns = groupTurns(items);
   return (
-    <div className="flex flex-col gap-5">
-      {turns.map((turn, i) => (
-        <TurnView
-          key={turn.key}
-          turn={turn}
-          ai={ai}
-          model={model}
-          running={running === true && i === turns.length - 1}
-          onApprove={onApprove}
-          onAnswer={onAnswer}
-          onPasteImage={onPasteImage}
-          onLink={onLink}
-          showCommands={showCommands}
-        />
-      ))}
-    </div>
+    <ThreadAi.Provider value={aiId}>
+      <div className="flex flex-col gap-5">
+        {turns.map((turn, i) => (
+          <TurnView
+            key={turn.key}
+            turn={turn}
+            ai={ai}
+            model={model}
+            running={running === true && i === turns.length - 1}
+            onApprove={onApprove}
+            onAnswer={onAnswer}
+            onPasteImage={onPasteImage}
+            onLink={onLink}
+            showCommands={showCommands}
+            renderTool={renderTool}
+            renderUser={renderUser}
+            onResend={!running && i === turns.length - 1 ? onResend : undefined}
+          />
+        ))}
+      </div>
+    </ThreadAi.Provider>
   );
 }
 
@@ -100,6 +122,9 @@ function TurnView({
   onPasteImage,
   onLink,
   showCommands,
+  renderTool,
+  renderUser,
+  onResend,
 }: {
   turn: ChatTurn;
   ai: string;
@@ -110,12 +135,17 @@ function TurnView({
   onPasteImage?: ChatThreadProps["onPasteImage"];
   onLink?: ChatThreadProps["onLink"];
   showCommands: boolean;
+  renderTool?: ChatThreadProps["renderTool"];
+  renderUser?: ChatThreadProps["renderUser"];
+  onResend?: ChatThreadProps["onResend"];
 }) {
   /** Activité dépliée pour ce tour malgré l'interrupteur. */
   const [unfolded, setUnfolded] = useState(false);
   const visible = turn.reply.filter((i) => i.kind !== "turn");
   const rows = showCommands ? visible : fold(visible, unfolded);
   const end = turn.reply.find((i): i is Item<"turn"> => i.kind === "turn");
+  // Tour en échec, arrêté ou interrompu par une erreur : le message peut être renvoyé.
+  const failed = (end && !end.ok) || visible.some((i) => i.kind === "error");
   const tools = turn.reply.filter((i) => i.kind === "tool" || i.kind === "command").length;
   // Modèle de ce tour, sinon (ancien historique) celui de la session.
   const used = turn.model === undefined ? model : turn.model;
@@ -137,7 +167,13 @@ function TurnView({
 
   return (
     <>
-      {turn.user && <UserBubble text={turn.user.text} />}
+      {turn.user &&
+        (renderUser?.(turn.user.text) ?? (
+          <UserBubble
+            text={turn.user.text}
+            onResend={onResend && failed ? () => onResend(turn.user!.text) : undefined}
+          />
+        ))}
       {(visible.length > 0 || running || end) && (
         <div className="flex gap-3">
           <AiTile />
@@ -151,7 +187,7 @@ function TurnView({
                 <div key={segment[0]!.key} className="flex min-w-0 flex-col gap-1.5">
                   {segment.map((item) =>
                     item.kind === "tool" ? (
-                      <ToolCard key={item.key} item={item} />
+                      <ToolSlot key={item.key} item={item} render={renderTool} />
                     ) : (
                       <CommandCard key={item.key} item={item as Item<"command">} />
                     ),
@@ -189,6 +225,16 @@ function TurnView({
       )}
     </>
   );
+}
+
+function ToolSlot({
+  item,
+  render,
+}: {
+  item: Item<"tool">;
+  render?: ChatThreadProps["renderTool"];
+}) {
+  return render?.(item) ?? <ToolCard item={item} />;
 }
 
 /** Résumé de l'activité d'un tour, à la place de sa première commande. */
@@ -278,12 +324,23 @@ export function AiTile() {
 }
 
 /** Bulle de l'utilisateur, à droite (520px au plus). */
-export function UserBubble({ text }: { text: string }) {
+export function UserBubble({ text, onResend }: { text: string; onResend?: () => void }) {
   return (
-    <div className="flex justify-end">
+    <div className="flex flex-col items-end gap-1.5">
       <div className="max-w-[520px] min-w-0 rounded-card rounded-br-[4px] border border-line2 bg-p3 px-3.5 py-[11px] text-body leading-[1.6] wrap-anywhere whitespace-pre-wrap">
         {text}
       </div>
+      {onResend && (
+        <Button
+          size="xs"
+          variant="ghost"
+          icon="refresh"
+          title="Renvoyer ce message à l'IA"
+          onClick={onResend}
+        >
+          Renvoyer
+        </Button>
+      )}
     </div>
   );
 }
@@ -351,20 +408,29 @@ function ReplyItem({
     case "report":
       return <ReportLine item={item} />;
     case "error":
-      return (
-        <div className="flex max-w-[720px] items-start gap-2 rounded-field border border-red-line bg-red-d px-3 py-2.5 text-body-sm leading-[1.55] text-tx2">
-          <span className="mt-px flex shrink-0 text-red">
-            <Icon name="warning" size={14} />
-          </span>
-          <Markdown
-            source={item.message}
-            className="min-w-0 text-body-sm leading-[1.55] wrap-anywhere text-tx2"
-          />
-        </div>
-      );
+      return <ErrorCard message={item.message} auth={isAuthError(item.error, item.message)} />;
     default:
       return null;
   }
+}
+
+/** Erreur de la CLI ; une connexion expirée propose « Se reconnecter ». */
+function ErrorCard({ message, auth }: { message: string; auth: boolean }) {
+  const ai = useContext(ThreadAi);
+  return (
+    <div className="flex max-w-[720px] items-start gap-2 rounded-field border border-red-line bg-red-d px-3 py-2.5 text-body-sm leading-[1.55] text-tx2">
+      <span className="mt-px flex shrink-0 text-red">
+        <Icon name="warning" size={14} />
+      </span>
+      <div className="flex min-w-0 grow flex-col items-start gap-2">
+        <Markdown
+          source={message}
+          className="min-w-0 text-body-sm leading-[1.55] wrap-anywhere text-tx2"
+        />
+        {auth && ai && <AiReconnectButton ai={ai} />}
+      </div>
+    </div>
+  );
 }
 
 function TurnEnd({ item }: { item: Item<"turn"> }) {
@@ -375,6 +441,7 @@ function TurnEnd({ item }: { item: Item<"turn"> }) {
         Tour arrêté
       </span>
     );
+  if (item.error && isAuthError(null, item.error)) return <ErrorCard message={item.error} auth />;
   return item.error ? <span className="text-small text-red">{item.error}</span> : null;
 }
 

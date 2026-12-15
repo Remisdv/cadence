@@ -11,9 +11,11 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icons/Icon";
 import { NeutralTile, PluginTile } from "@/components/domain/PluginTile";
+import { SubchatTreeRow } from "@/components/domain/Subchats";
 import { Spinner } from "@/components/ui/Spinner";
 import { cn } from "@/lib/cn";
 import { chatBarSections, contextPlugin, conversationTime, reposLabel } from "@/lib/domain/chat";
+import { childrenOf } from "@/lib/domain/subchats";
 import { useChatSessions, usePlugins } from "@/lib/query/queries";
 import type { ChatSessionRow, InstalledPluginView } from "@/lib/types";
 import {
@@ -121,24 +123,49 @@ export function ChatBar({
         </p>
       )}
       {groups.map((group) => {
-        const items = group.rows.map((s) => (
-          <ConversationItem
-            key={s.id}
-            title={s.title}
-            time={conversationTime(s.updatedAt)}
-            active={s.id === active}
-            onClick={() => onSelect(s.id)}
-            context={
-              <SessionContext
-                session={s}
-                plugins={plugins ?? []}
-                group={group.attached ? s.group?.label : undefined}
-                // Dans sa catégorie, la puce dit ses dépôts plutôt que le plugin, déjà en titre.
-                repos={group.plugin !== undefined}
-              />
-            }
-          />
-        ));
+        const items = group.rows.map((s) => {
+          const children = childrenOf(sessions.data ?? [], s.id);
+          const item = (
+            <ConversationItem
+              key={s.id}
+              title={s.title}
+              time={conversationTime(s.updatedAt)}
+              active={s.id === active}
+              onClick={() => onSelect(s.id)}
+              context={
+                children.length > 0 ? (
+                  <OrchestratorContext session={s} count={children.length} />
+                ) : (
+                  <SessionContext
+                    session={s}
+                    plugins={plugins ?? []}
+                    group={group.attached ? s.group?.label : undefined}
+                    // Dans sa catégorie, la puce dit ses dépôts plutôt que le plugin, déjà en titre.
+                    repos={group.plugin !== undefined}
+                  />
+                )
+              }
+            />
+          );
+          if (children.length === 0) return item;
+          return (
+            <div key={s.id} className="flex flex-col">
+              {item}
+              <div className="mt-0.5 ml-[14px] flex flex-col gap-px border-l border-line2 pl-1.5">
+                {children.map((c) => (
+                  <SubchatTreeRow
+                    key={c.id}
+                    title={c.title}
+                    ai={c.ai}
+                    state={c.state}
+                    active={c.id === active}
+                    onClick={() => onSelect(c.id)}
+                  />
+                ))}
+              </div>
+            </div>
+          );
+        });
         if (group.plugin === undefined) {
           return (
             <ContextBarSection key={group.title} title={group.title}>
@@ -247,11 +274,7 @@ export function SessionContext({
   if (repos && !group) {
     return (
       <>
-        <Icon
-          name="branch"
-          size={11}
-          className={cn("shrink-0", list.length > 0 && "text-green")}
-        />
+        <Icon name="branch" size={11} className={cn("shrink-0", list.length > 0 && "text-green")} />
         <span className={cn("truncate", list.length > 0 && "mono")}>
           {list.length > 0 ? reposLabel(list) : "Sans dépôt"}
         </span>
@@ -269,6 +292,25 @@ export function SessionContext({
       {group && <Icon name="sprint" size={11} className="shrink-0" />}
       <span className="truncate">
         {group ?? (plugin ? plugin.name : "Global · tous les plugins")}
+      </span>
+      <SessionState state={session.state} />
+    </>
+  );
+}
+
+/** Puce d'une conversation orchestratrice : nombre de sous-chats et état. */
+function OrchestratorContext({
+  session,
+  count,
+}: {
+  session: Pick<ChatSessionRow, "state">;
+  count: number;
+}) {
+  return (
+    <>
+      <Icon name="orchestrator" size={12} className="shrink-0 text-clay" />
+      <span className="truncate">
+        Orchestrateur · {count} sous-chat{count > 1 ? "s" : ""}
       </span>
       <SessionState state={session.state} />
     </>

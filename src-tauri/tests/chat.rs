@@ -795,3 +795,65 @@ async fn asks_before_plugin_tools_that_write() {
     assert_eq!(f.asked(&id).await, 1, "une seule carte en tout");
     f.chat.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn delegates_to_a_subchat_and_reports_back_to_the_orchestrator() {
+    use cadence_lib::chat::{
+        store::SubCode,
+        subchats::{ChatDelegateInput, REPORT_PREFIX},
+    };
+    let f = fixture("subchats", |_| {}).await;
+    let parent = f.send(None, "Prépare l'export PDF").await;
+    f.wait(&parent, ChatState::Idle).await;
+
+    let input = ChatDelegateInput {
+        parent: parent.clone(),
+        task: "Relis la route PDF".into(),
+        title: Some("Revue de sécurité".into()),
+        ai: None,
+        model: None,
+        code: SubCode::None,
+        report: None,
+        permissions: None,
+    };
+    let child = f.chat.delegate(input, false).await.unwrap();
+    assert_eq!(child.parent.as_deref(), Some(parent.as_str()));
+    assert_eq!(child.title, "Revue de sécurité");
+    assert!(child.repos.is_empty(), "sans code : aucun dépôt");
+    let brief = f.chat.detail(&child.id).await.unwrap().events;
+    assert!(
+        matches!(&brief[0].event, AiEvent::UserMessage { text } if text.contains("Ta tâche :\nRelis la route PDF")),
+        "consigne envoyée"
+    );
+
+    // Le compte rendu revient à l'orchestrateur, libre, qui repart pour un tour.
+    f.wait(&child.id, ChatState::Idle).await;
+    let start = Instant::now();
+    loop {
+        let events = f.chat.detail(&parent).await.unwrap().events;
+        let reported = events.iter().any(|e| matches!(&e.event, AiEvent::UserMessage { text } if text.starts_with(REPORT_PREFIX) && text.contains(&child.id)));
+        if reported {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "compte rendu jamais remis");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    f.wait(&parent, ChatState::Idle).await;
+
+    // Outils de la passerelle, vus de l'orchestrateur et du sous-chat.
+    let list = f.chat.subchat_tool(&parent, "subchat_list", Default::default()).await.unwrap();
+    assert_eq!(list["subchats"][0]["id"], child.id.as_str());
+    let mut args = serde_json::Map::new();
+    args.insert("ids".into(), serde_json::json!([child.id]));
+    args.insert("timeout".into(), serde_json::json!(2));
+    let waited = f.chat.subchat_tool(&parent, "subchat_wait", args).await.unwrap();
+    assert_eq!(waited["finished"][0]["id"], child.id.as_str(), "déjà fini : rendu tout de suite");
+    assert_eq!(waited["timedOut"], false);
+    let mut start_args = serde_json::Map::new();
+    start_args.insert("task".into(), serde_json::json!("Encore"));
+    let refused = f.chat.subchat_tool(&child.id, "subchat_start", start_args).await.unwrap_err();
+    assert!(refused.contains("ne lance pas de sous-chat"), "{refused}");
+    let mut foreign = serde_json::Map::new();
+    foreign.insert("id".into(), serde_json::json!(parent));
+    assert!(f.chat.subchat_tool(&child.id, "subchat_result", foreign).await.is_err(), "pas un de ses sous-chats");
+}

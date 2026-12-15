@@ -29,7 +29,22 @@ import { ChatBar, SessionContext } from "@/components/layout/ChatBar";
 import { Page } from "@/components/layout/Page";
 import { Icon } from "@/components/icons/Icon";
 import { cn } from "@/lib/cn";
-import { ChatThread } from "@/components/domain/ChatThread";
+import { ChatThread, type ChatThreadProps } from "@/components/domain/ChatThread";
+import {
+  BriefCard,
+  DelegatedCard,
+  OrchestratorChip,
+  ReportCard,
+} from "@/components/domain/Subchats";
+import { DelegateDialog, SubchatBoard, SubchatPane } from "./Subchats";
+import {
+  briefTask,
+  childrenOf,
+  delegatedChildren,
+  isBrief,
+  isDelegation,
+  parseReports,
+} from "@/lib/domain/subchats";
 import { ChatModeMenu } from "@/components/domain/ChatModeMenu";
 import { ChatModelMenu, ChatPluginMenu, ChatReposMenu } from "@/components/domain/ChatContextMenus";
 import { PluginTile } from "@/components/domain/PluginTile";
@@ -87,7 +102,9 @@ import {
   useSaveImage,
   useApproveChat,
   useChatModels,
+  useChatSessions,
   useChatThread,
+  useChatThreads,
   useDeleteChat,
   useInterruptChat,
   usePluginStatus,
@@ -134,7 +151,57 @@ export default function ChatView({ view }: ViewProps<"chat">) {
     return path ?? saved;
   };
   const setPermissions = useSetChatPermissions();
-  const [dialog, setDialog] = useState<"rename" | "delete" | null>(null);
+  const [dialog, setDialog] = useState<"rename" | "delete" | "delegate" | null>(null);
+
+  // Orchestrateur : sous-chats de la conversation, celui ouvert à côté du fil, panneau de droite.
+  const allSessions = useChatSessions().data ?? [];
+  const children = childrenOf(allSessions, session?.id);
+  const childThreads = useChatThreads(children.map((c) => c.id));
+  const parentRow = session?.parent ? allSessions.find((s) => s.id === session.parent) : undefined;
+  const [openChild, setOpenChild] = useState<string | null>(null);
+  const [panel, setPanel] = useState<"agents" | "session">("agents");
+  useEffect(() => {
+    setOpenChild(null);
+    setPanel("agents");
+  }, [sessionId]);
+  const openRow = children.find((c) => c.id === openChild);
+  const isOrchestrator = children.length > 0;
+  const linked = delegatedChildren(sessionId ? thread.items : [], children);
+  const renderTool: ChatThreadProps["renderTool"] = (item) => {
+    if (!isDelegation(item) || item.status === "error") return null;
+    const child = linked.get(item.key);
+    const input = (item.input ?? {}) as { title?: string; task?: string; ai?: AiId };
+    return (
+      <DelegatedCard
+        title={child?.title ?? input.title ?? input.task?.split("\n")[0] ?? "Sous-chat"}
+        ai={child?.ai ?? input.ai ?? session?.ai ?? "claude-code"}
+        state={child ? child.state : item.status === "running" ? "running" : null}
+        selected={!!child && child.id === openChild}
+        onClick={child ? () => setOpenChild(child.id === openChild ? null : child.id) : undefined}
+      />
+    );
+  };
+  const renderUser: ChatThreadProps["renderUser"] = (text) => {
+    if (session?.parent && isBrief(text)) return <BriefCard task={briefTask(text)} />;
+    const reports = parseReports(text);
+    if (!reports) return null;
+    return (
+      <div className="flex flex-col gap-2">
+        {reports.map((report) => {
+          const child = children.find((c) => c.id === report.id);
+          return (
+            <ReportCard
+              key={report.id}
+              report={report}
+              ai={child?.ai}
+              onOpen={child ? () => setOpenChild(child.id) : undefined}
+              onLink={onLink}
+            />
+          );
+        })}
+      </div>
+    );
+  };
   const showCommands = useUiStore((s) => s.showCommands);
   const setShowCommands = useUiStore((s) => s.setShowCommands);
   /** Mode choisi dans le composeur pour une nouvelle conversation (mémorisé ensuite avec elle). */
@@ -290,6 +357,18 @@ export default function ChatView({ view }: ViewProps<"chat">) {
               plugins={plugins}
             />
             {group && <GroupChip label={group.label} />}
+            {isOrchestrator && <OrchestratorChip count={children.length} />}
+            {parentRow && (
+              <button
+                type="button"
+                onClick={() => open(parentRow.id)}
+                title="Revenir à l'orchestrateur"
+                className="inline-flex h-[22px] min-w-0 items-center gap-1.5 rounded-badge border border-line bg-p2 px-2 font-sans text-caption font-normal tracking-normal whitespace-nowrap text-tx2 hover:border-line2 hover:text-tx"
+              >
+                <Icon name="orchestrator" size={12} className="shrink-0 text-clay" />
+                <span className="truncate">Sous-chat de « {parentRow.title} »</span>
+              </button>
+            )}
           </span>
         }
         subtitle={[
@@ -355,103 +434,181 @@ export default function ChatView({ view }: ViewProps<"chat">) {
         }
         padding="none"
       >
-        <div className="flex min-w-0 grow flex-col">
-          <Thread
-            key={sessionId ?? "nouvelle"}
-            items={sessionId ? thread.items : []}
-            loading={sessionId !== null && thread.isPending}
-            error={thread.error?.message}
-            ai={ai}
-            model={session?.model}
-            running={running}
-            plugins={plugins}
-            showCommands={showCommands}
-            repos={repos}
-            onApprove={(request, decision) => approve.mutate({ request, decision })}
-            onAnswer={(request, answers) => answer.mutateAsync({ request, answers })}
-            onPasteImage={pasteImage}
-            onLink={onLink}
-          />
-          <Composer
-            ai={aiId}
-            choices={sessionId ? [] : available}
-            onPick={onPickAi}
-            modelMenu={
-              aiId && ai ? (
-                <ChatModelMenu
-                  ai={ai}
-                  value={model}
-                  models={models.data}
-                  loading={models.isPending || refreshModels.isPending}
-                  onChange={setPickedModel}
-                  onRefresh={() => refreshModels.mutate(aiId)}
-                />
-              ) : null
-            }
-            mode={mode}
-            onMode={onMode}
-            running={running}
-            sending={send.isPending}
-            error={
-              send.error?.message ??
-              interrupt.error?.message ??
-              approve.error?.message ??
-              answer.error?.message ??
-              setPermissions.error?.message ??
-              setRepos.error?.message ??
-              setSaving.error?.message
-            }
-            onSend={onSend}
-            onStop={() => sessionId && interrupt.mutate(sessionId)}
-            saving={
-              tokenSaving ? (
-                <ChatSavingMenu
-                  economy={economy}
-                  work={work}
-                  code={isCodeConversation("auto", repos, session?.origin ?? "user", worktrees)}
-                  active={activeSavings(tokenSaving, economy, isCode)}
-                  onChange={onSaving}
-                  onSettings={() => navigate({ id: "settings", section: "tokens" })}
-                />
-              ) : null
-            }
-            usage={usage && ai ? <UsagePill usage={usage} ai={ai} /> : null}
-            notice={
-              heavy && tokens.context !== null ? (
-                <HeavyContextNotice context={tokens.context} onNew={() => open(null)} />
-              ) : null
-            }
-            plugins={plugins}
-            waitingReply={session?.state === "waiting-reply"}
-            context={
-              <>
-                <ChatPluginMenu
-                  value={contextId}
-                  plugins={plugins}
-                  onChange={onPlugin}
-                  locked={!!session}
-                />
-                {showRepos && (
-                  <ChatReposMenu
-                    value={repos}
-                    own={repoChoices.own}
-                    others={repoChoices.others}
-                    pluginName={contextView?.name}
-                    onChange={onRepos}
-                    onManage={() => navigate({ id: "settings", section: "repos" })}
+        <div className="flex min-w-0 grow">
+          <div className="flex min-w-0 flex-1 flex-col">
+            <Thread
+              key={sessionId ?? "nouvelle"}
+              items={sessionId ? thread.items : []}
+              loading={sessionId !== null && thread.isPending}
+              error={thread.error?.message}
+              ai={ai}
+              aiId={aiId}
+              model={session?.model}
+              running={running}
+              plugins={plugins}
+              showCommands={showCommands}
+              repos={repos}
+              onApprove={(request, decision) => approve.mutate({ request, decision })}
+              onAnswer={(request, answers) => answer.mutateAsync({ request, answers })}
+              onPasteImage={pasteImage}
+              onLink={onLink}
+              renderTool={renderTool}
+              renderUser={renderUser}
+              onResend={send.isPending ? undefined : (text) => void onSend(text, [])}
+            />
+            <Composer
+              delegate={
+                session && !session.parent ? (
+                  <button
+                    type="button"
+                    onClick={() => setDialog("delegate")}
+                    title="Confier une tâche à un sous-chat qui travaille en parallèle (son IA, son worktree)"
+                    className="inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-control border border-clay-line bg-clay-d px-2.5 text-body-sm font-medium text-clay hover:border-clay"
+                  >
+                    <Icon name="delegate" size={14} />
+                    Déléguer
+                  </button>
+                ) : null
+              }
+              ai={aiId}
+              choices={sessionId ? [] : available}
+              onPick={onPickAi}
+              modelMenu={
+                aiId && ai ? (
+                  <ChatModelMenu
+                    ai={ai}
+                    value={model}
+                    models={models.data}
+                    loading={models.isPending || refreshModels.isPending}
+                    onChange={setPickedModel}
+                    onRefresh={() => refreshModels.mutate(aiId)}
                   />
-                )}
-              </>
-            }
-          />
+                ) : null
+              }
+              mode={mode}
+              onMode={onMode}
+              running={running}
+              sending={send.isPending}
+              error={
+                send.error?.message ??
+                interrupt.error?.message ??
+                approve.error?.message ??
+                answer.error?.message ??
+                setPermissions.error?.message ??
+                setRepos.error?.message ??
+                setSaving.error?.message
+              }
+              onSend={onSend}
+              onStop={() => sessionId && interrupt.mutate(sessionId)}
+              saving={
+                tokenSaving ? (
+                  <ChatSavingMenu
+                    economy={economy}
+                    work={work}
+                    code={isCodeConversation("auto", repos, session?.origin ?? "user", worktrees)}
+                    active={activeSavings(tokenSaving, economy, isCode)}
+                    onChange={onSaving}
+                    onSettings={() => navigate({ id: "settings", section: "tokens" })}
+                  />
+                ) : null
+              }
+              usage={usage && ai ? <UsagePill usage={usage} ai={ai} /> : null}
+              notice={
+                heavy && tokens.context !== null ? (
+                  <HeavyContextNotice context={tokens.context} onNew={() => open(null)} />
+                ) : null
+              }
+              plugins={plugins}
+              waitingReply={session?.state === "waiting-reply"}
+              context={
+                <>
+                  <ChatPluginMenu
+                    value={contextId}
+                    plugins={plugins}
+                    onChange={onPlugin}
+                    locked={!!session}
+                  />
+                  {showRepos && (
+                    <ChatReposMenu
+                      value={repos}
+                      own={repoChoices.own}
+                      others={repoChoices.others}
+                      pluginName={contextView?.name}
+                      onChange={onRepos}
+                      onManage={() => navigate({ id: "settings", section: "repos" })}
+                    />
+                  )}
+                </>
+              }
+            />
+          </div>
+          {openRow && (
+            <SubchatPane
+              key={openRow.id}
+              row={openRow}
+              onClose={() => setOpenChild(null)}
+              onOpen={() => open(openRow.id)}
+              onLink={onLink}
+            />
+          )}
         </div>
-        <SessionPanel
-          session={session}
-          ai={ai}
-          items={sessionId ? thread.items : []}
-          worktrees={sessionId ? (thread.data?.worktrees ?? []) : []}
-          plugins={plugins}
-        />
+        {isOrchestrator ? (
+          <aside className="flex w-[352px] shrink-0 flex-col border-l border-line bg-panel">
+            <div
+              role="tablist"
+              aria-label="Panneau"
+              className="flex h-9 shrink-0 items-end gap-1 border-b border-line px-3"
+            >
+              {(
+                [
+                  ["agents", `Sous-agents · ${children.length}`],
+                  ["session", "Session"],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={panel === id}
+                  onClick={() => setPanel(id)}
+                  className={cn(
+                    "-mb-px h-8 border-b-2 px-2 text-body-sm",
+                    panel === id
+                      ? "border-clay font-medium text-tx"
+                      : "border-transparent text-tx3 hover:text-tx",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {panel === "agents" ? (
+              <SubchatBoard
+                rows={children}
+                threads={childThreads}
+                selected={openChild}
+                onSelect={setOpenChild}
+              />
+            ) : (
+              <SessionPanel
+                embedded
+                session={session}
+                ai={ai}
+                items={sessionId ? thread.items : []}
+                worktrees={sessionId ? (thread.data?.worktrees ?? []) : []}
+                plugins={plugins}
+              />
+            )}
+          </aside>
+        ) : (
+          <SessionPanel
+            session={session}
+            ai={ai}
+            items={sessionId ? thread.items : []}
+            worktrees={sessionId ? (thread.data?.worktrees ?? []) : []}
+            plugins={plugins}
+          />
+        )}
       </Page>
       {session && (
         <>
@@ -466,6 +623,18 @@ export default function ChatView({ view }: ViewProps<"chat">) {
             onClose={() => setDialog(null)}
             onDeleted={() => replace({ id: "chat" })}
           />
+          {!session.parent && (
+            <DelegateDialog
+              parent={session}
+              available={available}
+              open={dialog === "delegate"}
+              onClose={() => setDialog(null)}
+              onLaunched={(row) => {
+                setOpenChild(row.id);
+                setPanel("agents");
+              }}
+            />
+          )}
         </>
       )}
     </>
@@ -516,6 +685,8 @@ function Thread({
   loading,
   error,
   ai,
+  aiId,
+  onResend,
   model,
   running,
   plugins,
@@ -525,11 +696,17 @@ function Thread({
   onAnswer,
   onPasteImage,
   onLink,
+  renderTool,
+  renderUser,
 }: {
+  renderTool?: ChatThreadProps["renderTool"];
+  renderUser?: ChatThreadProps["renderUser"];
   items: ChatItem[];
   loading: boolean;
   error?: string;
   ai: string | null;
+  aiId: AiId | null;
+  onResend?: (text: string) => void;
   model?: string | null;
   running: boolean;
   plugins: InstalledPluginView[];
@@ -569,6 +746,8 @@ function Thread({
           <ChatThread
             items={items}
             ai={ai ?? "IA"}
+            aiId={aiId}
+            onResend={onResend}
             model={model}
             running={running}
             showCommands={showCommands}
@@ -576,6 +755,8 @@ function Thread({
             onAnswer={onAnswer}
             onPasteImage={onPasteImage}
             onLink={onLink}
+            renderTool={renderTool}
+            renderUser={renderUser}
           />
         )}
       </div>
@@ -670,7 +851,10 @@ function Composer({
   saving,
   usage,
   notice,
+  delegate,
 }: {
+  /** Bouton « Déléguer » (conversation existante, pas un sous-chat). */
+  delegate?: ReactNode;
   /** Économie de tokens de la conversation (après le mode). */
   saving?: ReactNode;
   /** Usage de l'abonnement chez le fournisseur (à droite, avant l'envoi). */
@@ -878,6 +1062,7 @@ function Composer({
           {pasteError && <p className="px-3.5 pt-1 text-caption text-red">{pasteError}</p>}
           <div className="flex min-w-0 items-end gap-2 px-2.5 py-2">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              {delegate}
               {choices.length > 1 ? (
                 <Menu>
                   <MenuTrigger asChild>
@@ -1010,7 +1195,10 @@ function SessionPanel({
   items,
   worktrees,
   plugins,
+  embedded = false,
 }: {
+  /** Dans le panneau de l'orchestrateur (onglet « Session ») : sans bordure ni largeur. */
+  embedded?: boolean;
   session?: ChatSessionRow;
   ai: string | null;
   items: ChatItem[];
@@ -1030,7 +1218,12 @@ function SessionPanel({
   const total = withTools.reduce((sum, { tools }) => sum + (tools?.tools ?? 0), 0);
 
   return (
-    <aside className="flex w-[290px] shrink-0 flex-col gap-[18px] overflow-y-auto border-l border-line bg-panel px-4 py-[18px]">
+    <aside
+      className={cn(
+        "flex flex-col gap-[18px] overflow-y-auto px-4 py-[18px]",
+        embedded ? "min-h-0 grow" : "w-[290px] shrink-0 border-l border-line bg-panel",
+      )}
+    >
       <div>
         <PanelLabel>Session</PanelLabel>
         <div className="mt-2">

@@ -328,6 +328,8 @@ describe("colonne du chat et barre du plugin (recette du 21/10)", () => {
     repos: [],
     economy: true,
     work: "auto",
+    parent: null,
+    delegation: null,
     ...extra,
   });
   const sprint = { id: "gestion-projet:sprint:o/n:3", label: "Sprint 0.2.0 · o/n" };
@@ -348,6 +350,20 @@ describe("colonne du chat et barre du plugin (recette du 21/10)", () => {
   ];
   const titles = (sections: ReturnType<typeof chatBarSections<ChatSessionRow>>) =>
     sections.map((s) => `${s.title}: ${s.rows.map((r) => r.id).join(", ")}`);
+
+  it("range les sous-chats sous leur orchestrateur ; la recherche d'un sous-chat montre son parent", () => {
+    const tree = [
+      row("orchestrateur"),
+      row("API route PDF", { parent: "orchestrateur" }),
+      row("seul"),
+    ];
+    expect(titles(chatBarSections(tree, "", null))).toEqual(["Global: orchestrateur, seul"]);
+    expect(titles(chatBarSections(tree, "route", null))).toEqual(["Global: orchestrateur"]);
+    // Parent supprimé : le sous-chat reste visible à la racine.
+    expect(titles(chatBarSections(tree.slice(1), "", null))).toEqual([
+      "Global: API route PDF, seul",
+    ]);
+  });
 
   it("garde les conversations de sprint hors de la liste, même en attente, sauf ouverte (R06)", () => {
     expect(titles(chatBarSections(all, "", null))).toEqual(["En fond: fond", "Global: libre"]);

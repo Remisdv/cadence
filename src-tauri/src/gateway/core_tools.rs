@@ -133,6 +133,95 @@ pub fn tools() -> Vec<Tool> {
             false,
         ),
     ]
+    .into_iter()
+    .chain(subchat_tools())
+    .collect()
+}
+
+/// Début du nom des outils de sous-chats (servis par le chat).
+pub const SUBCHAT_PREFIX: &str = "subchat_";
+
+/// Outils de sous-chats : lancer des conversations qui travaillent en parallèle et les suivre.
+fn subchat_tools() -> Vec<Tool> {
+    let id = json!({ "type": "string", "description": "Id du sous-chat (rendu par cadence__subchat_start)." });
+    vec![
+        core_tool(
+            "subchat_start",
+            "Délègue une tâche à un sous-chat : une autre conversation, avec son IA, qui travaille \
+             en parallèle (4 à la fois au plus). Découpe le travail en tâches indépendantes et \
+             précises : le sous-chat ne voit pas cette conversation, seulement `task`. `code` : \
+             `own` (son propre worktree des dépôts de cette conversation, défaut), `parent` (le \
+             même worktree que toi, partagé) ou `none` (recherche, revue, rédaction). Son compte \
+             rendu te revient : attends-le avec cadence__subchat_wait, ou termine ton tour et il \
+             t'arrivera en message. Ses demandes d'accord vont à l'utilisateur.",
+            json!({
+                "type": "object",
+                "required": ["task"],
+                "properties": {
+                    "task": { "type": "string", "description": "Consigne complète et autonome : but, fichiers, contraintes, critère de fin." },
+                    "title": { "type": "string", "description": "Titre court (60 caractères au plus)." },
+                    "ai": { "type": "string", "enum": ["claude-code", "codex", "opencode", "antigravity", "copilot", "grok"], "description": "IA du sous-chat (défaut : la tienne)." },
+                    "model": { "type": "string", "description": "Modèle (défaut : le tien si même IA)." },
+                    "code": { "type": "string", "enum": ["own", "parent", "none"] },
+                    "report": { "type": "boolean", "description": "Te renvoyer son compte rendu (défaut : oui)." }
+                }
+            }),
+            false,
+        ),
+        core_tool(
+            "subchat_list",
+            "Liste les sous-chats de cette conversation : état, IA, dernier message (début).",
+            json!({ "type": "object", "properties": {} }),
+            true,
+        ),
+        core_tool(
+            "subchat_wait",
+            "Attend qu'un sous-chat finisse son tour (ou tous avec `all`) et rend leurs comptes \
+             rendus. `timedOut: true` : rien de fini à temps, rappelle l'outil. Bloque ton tour \
+             pendant l'attente (9 min au plus).",
+            json!({
+                "type": "object",
+                "properties": {
+                    "ids": { "type": "array", "items": { "type": "string" }, "description": "Sous-chats attendus (défaut : tous)." },
+                    "all": { "type": "boolean", "description": "Attendre qu'ils aient tous fini (défaut : le premier)." },
+                    "timeout": { "type": "integer", "minimum": 1, "maximum": 540, "description": "Secondes (défaut 540)." }
+                }
+            }),
+            true,
+        ),
+        core_tool(
+            "subchat_result",
+            "Dernier message (compte rendu) et état d'un sous-chat.",
+            json!({ "type": "object", "required": ["id"], "properties": { "id": id } }),
+            true,
+        ),
+        core_tool(
+            "subchat_send",
+            "Envoie un message à un sous-chat qui a fini son tour (précision, suite du travail).",
+            json!({ "type": "object", "required": ["id", "text"], "properties": { "id": id, "text": { "type": "string" } } }),
+            false,
+        ),
+        core_tool(
+            "subchat_stop",
+            "Arrête le tour en cours d'un sous-chat.",
+            json!({ "type": "object", "required": ["id"], "properties": { "id": id } }),
+            false,
+        ),
+    ]
+}
+
+/// `cadence__subchat_*` : servis par le chat pour la conversation de la session.
+pub async fn subchat(ctx: &GatewayContext, scope: &SessionScope, name: &str, args: JsonObject) -> CallToolResult {
+    let Some(handler) = ctx.subchats() else {
+        return refused("Les sous-chats ne sont pas disponibles.");
+    };
+    if scope.run.is_some() {
+        return refused("Une tâche de fond ne lance pas de sous-chat.");
+    }
+    match handler(scope.session.clone(), name.to_string(), args).await {
+        Ok(value) => ok(value),
+        Err(message) => refused(message),
+    }
 }
 
 /// Nom (sans préfixe) de l'outil du service Dépôts, asynchrone (clone, fetch).

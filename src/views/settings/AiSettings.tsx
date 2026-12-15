@@ -10,6 +10,7 @@ import { Callout } from "@/components/ui/Callout";
 import { SectionLabel } from "@/components/ui/SectionLabel";
 import { Select } from "@/components/ui/Field";
 import { aiTileClass } from "@/components/domain/AiCard";
+import { AiReconnectButton } from "@/components/domain/AiReconnect";
 import { PluginTile } from "@/components/domain/PluginTile";
 import { ErrorState, LoadingState } from "@/components/layout/EmptyState";
 import { aiLabels, aiOrder } from "@/lib/domain/ai";
@@ -54,7 +55,7 @@ export function AiSettings() {
             <label
               key={ai}
               className={cn(
-                "flex items-center gap-[11px] rounded-[11px] border px-3.5 py-[13px]",
+                "flex flex-wrap items-center gap-x-[11px] gap-y-2 rounded-[11px] border px-3.5 py-[13px]",
                 checked ? "border-clay-line bg-clay-d" : "border-line bg-panel",
                 missing ? "cursor-not-allowed opacity-70" : "cursor-pointer",
               )}
@@ -76,7 +77,7 @@ export function AiSettings() {
               >
                 <Icon name={toolIcons[tool.id]} size={15} />
               </span>
-              <span className="min-w-0 grow">
+              <span className="min-w-0 grow basis-0">
                 <span className="block truncate text-body font-semibold">{aiLabels[ai].name}</span>
                 <span className="mt-0.5 block truncate mono text-tiny text-tx3">
                   {missing
@@ -85,6 +86,15 @@ export function AiSettings() {
                 </span>
               </span>
               <Badge tone={status.tone}>{status.label}</Badge>
+              {!tool.ignored && (tool.status === "not-connected" || tool.status === "error") && (
+                <span className="basis-full pl-[64px]">
+                  <AiReconnectButton
+                    ai={ai}
+                    size="xs"
+                    label={tool.status === "error" ? "Se reconnecter" : "Se connecter"}
+                  />
+                </span>
+              )}
             </label>
           );
         })}

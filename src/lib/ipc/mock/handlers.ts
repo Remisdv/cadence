@@ -52,6 +52,7 @@ import {
   requestInterrupt,
   simulateTurn,
 } from "./chat";
+import { addMockOrchestrator, mockDelegate } from "./subchats";
 import {
   mockAppSettings,
   mockInstalledPlugin,
@@ -116,6 +117,8 @@ const NO_AI =
   "Aucune IA de code connectée : installez et connectez-en une (Claude Code, Codex CLI, OpenCode, Antigravity CLI, GitHub Copilot CLI ou Grok Build) dans Réglages › IA de code, puis choisissez-la par défaut.";
 
 const delay = (ms = LATENCY_MS) => new Promise((r) => setTimeout(r, ms));
+
+if (scenario === "app") addMockOrchestrator(state.chats);
 
 function fail(
   command: string,
@@ -609,6 +612,7 @@ const handlers: Handlers = {
     void simulateTurn(state.chats, id, text);
     return { session: id };
   },
+  chat_delegate: ({ input }) => mockDelegate(state.chats, input, (m) => fail("chat_delegate", m)),
   chat_models: ({ ai }) => mockModels(ai),
   attachment_save: ({ name, mime }) => {
     if (!mime.startsWith("image/"))
