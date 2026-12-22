@@ -276,6 +276,9 @@ pub struct Manifest {
     pub category: PluginCategory,
     pub color: PluginColor,
     pub services: Vec<PluginService>,
+    /// Plugins à installer avant celui-ci (`depends = ["gestion-projet"]`) ; ses écrans
+    /// peuvent appeler leurs outils (`<dep>__<outil>`) et ouvrir leurs vues.
+    pub depends: Vec<String>,
     /// Programmes de la machine dont le plugin a besoin (`[[requires]]`).
     pub tools: Vec<ToolRequirement>,
     pub server: Option<ServerSpec>,
@@ -328,6 +331,8 @@ struct Raw {
     color: Option<String>,
     #[serde(default)]
     services: Vec<String>,
+    #[serde(default)]
+    depends: Vec<String>,
     #[serde(default)]
     requires: Vec<RawRequire>,
     server: Option<RawServer>,
@@ -619,6 +624,21 @@ pub fn parse(text: &str, app_version: &str) -> AppResult<Manifest> {
         }
     }
 
+    let mut depends: Vec<String> = Vec::new();
+    for dep in raw.depends {
+        let dep = dep.trim().to_string();
+        if !is_plugin_id(&dep) {
+            return Err(invalid(format!("`depends` : « {dep} » n'est pas un identifiant de plugin.")));
+        }
+        if dep == id {
+            return Err(invalid("`depends` : un plugin ne peut pas dépendre de lui-même."));
+        }
+        if depends.contains(&dep) {
+            return Err(invalid(format!("`depends` : « {dep} » déclaré deux fois.")));
+        }
+        depends.push(dep);
+    }
+
     let mut tools: Vec<ToolRequirement> = Vec::new();
     for r in raw.requires {
         match ToolId::parse(&r.tool) {
@@ -748,6 +768,7 @@ pub fn parse(text: &str, app_version: &str) -> AppResult<Manifest> {
         category,
         color,
         services,
+        depends,
         tools,
         server,
         ui_entry,
@@ -908,6 +929,23 @@ schema = "settings.schema.json"
             ("api = 1\n[ui\n".to_string(), "toml cassé"),
         ] {
             assert!(parse(&text, "0.3.0").is_err(), "{why} devrait être refusé");
+        }
+    }
+
+    #[test]
+    fn reads_plugin_dependencies() {
+        assert!(parse(GESTION_PROJET, "0.3.0").unwrap().depends.is_empty(), "absent : aucune dépendance");
+        let with = |deps: &str| GESTION_PROJET.replacen("services = [\"repos\"]", &format!("services = [\"repos\"]\ndepends = {deps}"), 1);
+        let m = parse(&with("[\"documents\", \" journal \"]"), "0.3.0").unwrap();
+        assert_eq!(m.depends, ["documents", "journal"]);
+        for (deps, why) in [
+            ("[\"Documents\"]", "identifiant"),
+            ("[\"cadence\"]", "réservé"),
+            ("[\"gestion-projet\"]", "lui-même"),
+            ("[\"documents\", \"documents\"]", "deux fois"),
+            ("\"documents\"", "pas un tableau"),
+        ] {
+            assert!(parse(&with(deps), "0.3.0").is_err(), "{why} devrait être refusé");
         }
     }
 

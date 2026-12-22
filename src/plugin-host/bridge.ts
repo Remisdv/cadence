@@ -4,7 +4,10 @@
  * - Un message n'est accepté que s'il vient de l'iframe que le shell a créée pour ce plugin
  *   (`event.source`) : l'identité du plugin vient de l'iframe, jamais du message.
  * - Les réponses partent vers cette fenêtre précise (`postMessage(msg, "*")`, origine opaque).
- * - `tools.call` ne vise que les outils du plugin lui-même : un nom préfixé est refusé.
+ * - `tools.call` vise les outils du plugin lui-même (nom sans préfixe) ; un nom préfixé
+ *   `<dep>__<outil>` n'est accepté que si `<dep>` figure dans les `depends` du plugin, installé
+ *   et activé : l'appel part au serveur de `<dep>`. Tout autre préfixe est refusé.
+ * - `nav.go` accepte `plugin` : ouvre la vue d'un autre plugin installé et activé.
  *
  * Le pont ne touche ni au DOM ni à l'IPC : tout passe par `HostApi`, ce qui le rend testable
  * sans navigateur.
@@ -17,6 +20,7 @@ import type {
   AiId,
   ConversationDetail,
   ConversationInfo,
+  InstalledPluginView,
   PluginSettingsView,
   PluginToolResult,
 } from "@/lib/types";
@@ -77,10 +81,25 @@ export interface FrameTarget {
 
 export type NotifyKind = "info" | "success" | "warning" | "error";
 
+/** Ce que le pont lit d'un plugin installé. */
+export type InstalledInfo = Pick<InstalledPluginView, "id" | "name" | "enabled" | "depends">;
+
 /** Ce que l'hôte sait faire pour un plugin (déjà lié à ce plugin). */
 export interface HostApi {
   call(tool: string, args: Record<string, unknown> | null): Promise<PluginToolResult>;
-  navigate(view: string, params: Record<string, string>): void;
+  /**
+   * Outil d'un plugin dont celui-ci dépend (`depends`), déjà vérifié par le pont ; le back le
+   * revérifie (`plugin_call` avec `caller`).
+   */
+  callDependency(
+    plugin: string,
+    tool: string,
+    args: Record<string, unknown> | null,
+  ): Promise<PluginToolResult>;
+  /** Plugin installé, lu à jour ; `null` s'il ne l'est pas. */
+  installedPlugin(id: string): Promise<InstalledInfo | null>;
+  /** Vue de ce plugin, ou de `plugin` (autre plugin installé, vérifié par le pont). */
+  navigate(view: string, params: Record<string, string>, plugin?: string): void;
   notify(message: string, kind: NotifyKind): void;
   openExternal(url: string): void;
   shortcut(key: string): void;
@@ -144,6 +163,59 @@ export interface IncomingMessage {
 }
 
 const TOOL_NAME = /^[a-z0-9_]{1,40}$/;
+const PLUGIN_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/**
+ * Appel d'outil depuis l'iframe de `self`. Sans préfixe : outil du plugin. Préfixé
+ * `<dep>__<outil>` : outil d'une dépendance déclarée, installée et activée. `refuse` rend
+ * l'erreur de la variante pour un nom refusé (préfixe non autorisé, nom invalide).
+ */
+export async function callTool(
+  api: HostApi,
+  self: string,
+  name: string,
+  args: Record<string, unknown> | null,
+  refuse: (reason: "prefixed" | "invalid") => BridgeError,
+): Promise<PluginToolResult> {
+  const sep = name.indexOf("__");
+  if (sep < 0) {
+    if (!TOOL_NAME.test(name)) throw refuse("invalid");
+    return api.call(name, args);
+  }
+  const [dep, tool] = [name.slice(0, sep), name.slice(sep + 2)];
+  const me = PLUGIN_ID.test(dep) && dep !== self ? await api.installedPlugin(self) : null;
+  if (!me?.depends.includes(dep)) throw refuse("prefixed");
+  if (!TOOL_NAME.test(tool)) throw refuse("invalid");
+  const target = await api.installedPlugin(dep);
+  if (!target)
+    throw new BridgeError("unavailable", `Ce plugin nécessite « ${dep} » : installez-le d'abord.`);
+  if (!target.enabled)
+    throw new BridgeError("unavailable", `Le plugin « ${target.name} » est désactivé.`);
+  return api.callDependency(dep, tool, args);
+}
+
+/**
+ * Navigation demandée par l'iframe de `self` : `{ view, params, plugin? }`. Avec `plugin` (autre
+ * que lui-même), la vue de ce plugin, qui doit être installé et activé.
+ */
+export async function navigateTo(api: HostApi, self: string, params: Record<string, unknown>) {
+  const view = text(params, "view");
+  const raw = object(params.params);
+  const route = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, String(v)]));
+  const plugin = params.plugin;
+  if (plugin === undefined || plugin === null || plugin === self) {
+    api.navigate(view, route);
+    return null;
+  }
+  if (typeof plugin !== "string" || !PLUGIN_ID.test(plugin))
+    throw new BridgeError("invalid_params", "« plugin » doit être un identifiant de plugin.");
+  const target = await api.installedPlugin(plugin);
+  if (!target) throw new BridgeError("not_found", `Le plugin « ${plugin} » n'est pas installé.`);
+  if (!target.enabled)
+    throw new BridgeError("unavailable", `Le plugin « ${target.name} » est désactivé.`);
+  api.navigate(view, route, plugin);
+  return null;
+}
 
 const object = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -170,29 +242,25 @@ export function toolValue(result: PluginToolResult): unknown {
 type Handler = (params: Record<string, unknown>) => unknown;
 
 export function createBridge({ frame, api, hello }: BridgeOptions) {
+  const self = () => hello().plugin.id;
   const handlers: Record<string, Handler> = {
     hello: () => ({ ...hello(), methods: Object.keys(handlers) }),
     "tools.call": async (params) => {
       const tool = text(params, "tool");
-      if (tool.includes("__"))
-        throw new BridgeError(
-          "invalid_params",
-          "Un plugin n'appelle que ses propres outils : donnez le nom sans préfixe.",
-        );
-      if (!TOOL_NAME.test(tool))
-        throw new BridgeError("invalid_params", `« ${tool} » n'est pas un nom d'outil.`);
       const args = params.args === undefined || params.args === null ? null : object(params.args);
-      const result = await api.call(tool, args);
+      const result = await callTool(api, self(), tool, args, (reason) =>
+        reason === "prefixed"
+          ? new BridgeError(
+              "invalid_params",
+              "Un plugin n'appelle que ses propres outils : donnez le nom sans préfixe.",
+            )
+          : new BridgeError("invalid_params", `« ${tool} » n'est pas un nom d'outil.`),
+      );
       if (result.isError)
         throw new BridgeError("tool_error", result.text || "L'outil a échoué.", result.structured);
       return toolValue(result);
     },
-    "nav.go": (params) => {
-      const raw = object(params.params);
-      const view = text(params, "view");
-      api.navigate(view, Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, String(v)])));
-      return null;
-    },
+    "nav.go": (params) => navigateTo(api, self(), params),
     "ui.notify": (params) => {
       const kinds: NotifyKind[] = ["info", "success", "warning", "error"];
       const kind = kinds.includes(params.kind as NotifyKind) ? (params.kind as NotifyKind) : "info";

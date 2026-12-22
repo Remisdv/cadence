@@ -7,6 +7,8 @@
  *   const r = await cadence.call("compteur", { pas: 1 });
  *   cadence.on("route", ({ view, params }) => …);
  *   cadence.navigate("outils"); cadence.notify("Enregistré", "success");
+ *   await cadence.call("gestion-projet__issues_list");      // outil d'une dépendance (`depends`)
+ *   cadence.navigate("issue", { number: 42 }, "gestion-projet"); // vue d'un autre plugin
  *
  * Une erreur rejette avec `{ code, message, data }` (`tool_error`, `unavailable`,
  * `method_not_found`, `timeout`…).
@@ -129,8 +131,10 @@
         });
       };
     },
-    navigate: function (view, params) {
-      return call("nav.go", { view: view, params: params || {} });
+    navigate: function (view, params, plugin) {
+      var request = { view: view, params: params || {} };
+      if (plugin) request.plugin = plugin;
+      return call("nav.go", request);
     },
     notify: function (message, kind) {
       return call("ui.notify", { message: message, kind: kind || "info" });

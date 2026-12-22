@@ -8,6 +8,7 @@
 import type {
   ActionMode,
   AppSettings,
+  CatalogEntryView,
   InstalledPluginView,
   PluginProcessView,
   PluginSettingsView,
@@ -41,6 +42,7 @@ const plugin = (
   description: "",
   secrets: [],
   services: [],
+  depends: [],
   setup: [],
   actions: [],
   skills: [],
@@ -199,6 +201,66 @@ export const mockInstalledPlugin = (
     description: "Plugin installé depuis un fichier local.",
     views: [view("accueil", "Accueil", "layers", null, { home: true })],
   });
+
+type CatalogDeps = Pick<CatalogEntryView, "id" | "name" | "depends">;
+
+/**
+ * Ordre d'installation depuis le catalogue (miroir de `depends::install_plan`) : dépendances
+ * manquantes d'abord, les plus profondes en premier, puis `id`. Erreur si une dépendance est
+ * absente du catalogue ou en cas de cycle.
+ */
+export function mockInstallPlan(catalog: CatalogDeps[], installed: string[], id: string): string[] {
+  const plan: string[] = [];
+  const visit = (current: string, stack: string[]) => {
+    const entry = catalog.find((e) => e.id === current);
+    if (!entry) throw new Error(`« ${current} » n'est pas au catalogue.`);
+    for (const dep of entry.depends) {
+      if (installed.includes(dep) || plan.includes(dep)) continue;
+      if (stack.includes(dep) || dep === current)
+        throw new Error(
+          `Dépendances circulaires entre plugins : ${[...stack, current, dep].join(" → ")}.`,
+        );
+      if (!catalog.some((e) => e.id === dep))
+        throw new Error(
+          `« ${entry.name} » nécessite « ${dep} », absent du catalogue : installez-le d'abord depuis un fichier.`,
+        );
+      visit(dep, [...stack, current]);
+    }
+    if (!plan.includes(current)) plan.push(current);
+  };
+  visit(id, []);
+  return plan;
+}
+
+/** Première dépendance non installée, en message d'erreur (archive locale, dossier de dev). */
+export function missingDependency(
+  catalog: CatalogDeps[],
+  installed: Pick<InstalledPluginView, "id">[],
+  depends: string[],
+): string | null {
+  const dep = depends.find((d) => !installed.some((p) => p.id === d));
+  if (!dep) return null;
+  const name = catalog.find((e) => e.id === dep)?.name ?? dep;
+  return `Ce plugin nécessite « ${name} » : installez-le d'abord.`;
+}
+
+/** Refus d'activer ou de désactiver un plugin (miroir de `depends::check_enabled`). */
+export function enableRefusal(
+  installed: Pick<InstalledPluginView, "id" | "name" | "enabled" | "depends">[],
+  id: string,
+  enabled: boolean,
+): string | null {
+  if (!enabled) {
+    const dependent = installed.find((p) => p.id !== id && p.enabled && p.depends.includes(id));
+    return dependent ? `« ${dependent.name} » dépend de ce plugin : désactivez-le d'abord.` : null;
+  }
+  for (const dep of installed.find((p) => p.id === id)?.depends ?? []) {
+    const found = installed.find((p) => p.id === dep);
+    if (!found) return `Ce plugin nécessite « ${dep} » : installez-le d'abord.`;
+    if (!found.enabled) return `Ce plugin nécessite « ${found.name} » : activez-le d'abord.`;
+  }
+  return null;
+}
 
 /** Serveurs MCP factices : Gestion de projet et Documents tournent, le Journal est arrêté. */
 export function mockProcesses(crashed: boolean): PluginProcessView[] {

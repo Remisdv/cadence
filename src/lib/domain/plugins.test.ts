@@ -6,6 +6,8 @@ import {
   applyReposChanged,
   catalogCards,
   catalogTools,
+  dependencies,
+  dependsLabel,
   homeView,
   installedVersionNote,
   kitIcon,
@@ -141,6 +143,19 @@ describe("catalogCards", () => {
     expect(exemple.entry).toBeNull();
     expect(cards.find((c) => c.id === "tests-couverture")!.installed).toBeNull();
     expect(cards.find((c) => c.id === "mobile-preview")!.entry?.compatible).toBe(false);
+  });
+
+  it("nomme les dépendances d'un plugin (catalogue, installés, ou id)", () => {
+    const view = mockCatalogView(mockPlugins, false, "2026-10-17T08:00:00Z");
+    const dev = catalogCards(view.plugins, mockPlugins).find((c) => c.id === "developpement")!;
+    expect(dev.depends).toEqual(["gestion-projet"]);
+    const deps = dependencies([...dev.depends, "revue"], view.plugins, mockPlugins);
+    expect(deps).toEqual([
+      { id: "gestion-projet", name: "Gestion de projet", installed: true },
+      { id: "revue", name: "revue", installed: false },
+    ]);
+    expect(dependsLabel(deps)).toBe("Nécessite : Gestion de projet, revue");
+    expect(dependsLabel([])).toBeNull();
   });
 });
 

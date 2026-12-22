@@ -55,6 +55,9 @@ import {
 import { addMockOrchestrator, mockDelegate } from "./subchats";
 import {
   mockAppSettings,
+  enableRefusal,
+  missingDependency,
+  mockInstallPlan,
   mockInstalledPlugin,
   mockPlugins,
   mockProcesses,
@@ -218,8 +221,36 @@ function addPlugin(command: string, plugin: InstalledPluginView) {
   return plugin;
 }
 
-/** Téléchargement et installation simulés d'un plugin du catalogue. */
+/**
+ * Installation simulée depuis le catalogue : dépendances manquantes d'abord (comme
+ * `depends::install_plan` côté Rust), puis le plugin.
+ */
 async function installFromMockCatalog(command: string, id: string) {
+  let plan: string[] = [];
+  try {
+    plan = mockInstallPlan(
+      mockCatalogEntries,
+      state.plugins.map((p) => p.id),
+      id,
+    );
+  } catch (e) {
+    fail(command, (e as Error).message);
+  }
+  let plugin: InstalledPluginView | null = null;
+  for (const step of plan) {
+    try {
+      plugin = await installOneFromMockCatalog(command, step);
+    } catch (e) {
+      if (step === id || !(e instanceof CommandError)) throw e;
+      const name = mockCatalogEntries.find((c) => c.id === step)?.name ?? step;
+      fail(command, `Dépendance « ${name} » non installée : ${e.message}`);
+    }
+  }
+  return plugin!;
+}
+
+/** Téléchargement et installation simulés d'un plugin du catalogue, sans ses dépendances. */
+async function installOneFromMockCatalog(command: string, id: string) {
   const entry = mockCatalogEntries.find((e) => e.id === id);
   if (!entry) fail(command, `« ${id} » n'est pas au catalogue.`);
   if (entry.minCadence && entry.minCadence > "0.3.0")
@@ -253,6 +284,7 @@ async function installFromMockCatalog(command: string, id: string) {
         color: entry.color,
         railIcon: entry.railIcon,
         services: entry.services,
+        depends: entry.depends,
         actions: entry.actions.map((a) => ({
           ...a,
           skill: a.id,
@@ -479,6 +511,8 @@ const handlers: Handlers = {
   plugins_installed: () => state.plugins,
   plugins_set_enabled: ({ id, enabled }) => {
     const plugin = installed("plugins_set_enabled", id);
+    const refusal = enableRefusal(state.plugins, id, enabled);
+    if (refusal) fail("plugins_set_enabled", refusal);
     plugin.enabled = enabled;
     return plugin;
   },
@@ -533,6 +567,10 @@ const handlers: Handlers = {
     // `journal-0.2.0.zip` → plugin `journal`, version 0.2.0.
     const [, id = "", version = "0.1.0"] =
       /^(.*?)(?:-(\d+\.\d+\.\d+))?\.zip$/i.exec(baseName(path)) ?? [];
+    // Les dépendances d'une archive sont celles que le catalogue mock lui connaît.
+    const depends = mockCatalogEntries.find((e) => e.id === id)?.depends ?? [];
+    const missing = missingDependency(mockCatalogEntries, state.plugins, depends);
+    if (missing) fail("plugin_install_zip", missing);
     const total = 4_200_000;
     for (const [phase, received] of [
       ["verifying", total],
@@ -543,7 +581,10 @@ const handlers: Handlers = {
       await delay(200);
     }
     stopProcess(id);
-    const plugin = addPlugin("plugin_install_zip", mockInstalledPlugin(id, version, "file"));
+    const plugin = addPlugin("plugin_install_zip", {
+      ...mockInstalledPlugin(id, version, "file"),
+      depends,
+    });
     // Archive construite pour cette machine seulement (`--allow-missing-targets`).
     const warnings = /windows/i.test(path)
       ? [
@@ -559,9 +600,13 @@ const handlers: Handlers = {
     return warnings.length ? { ...plugin, installWarnings: warnings } : plugin;
   },
   plugin_install_dev: ({ path }) => {
+    const depends = mockCatalogEntries.find((e) => e.id === baseName(path))?.depends ?? [];
+    const missing = missingDependency(mockCatalogEntries, state.plugins, depends);
+    if (missing) fail("plugin_install_dev", missing);
     const plugin = addPlugin("plugin_install_dev", {
       ...mockInstalledPlugin(baseName(path), "0.1.0", "dev"),
       devPath: path,
+      depends,
     });
     if (!state.settings.devPlugins.includes(path)) state.settings.devPlugins.push(path);
     stopProcess(plugin.id);
@@ -569,6 +614,12 @@ const handlers: Handlers = {
   },
   plugin_uninstall: ({ id, deleteSecrets }) => {
     const plugin = installed("plugin_uninstall", id);
+    const dependent = state.plugins.find((p) => p.id !== id && p.depends.includes(id));
+    if (dependent)
+      fail(
+        "plugin_uninstall",
+        `« ${dependent.name} » dépend de ce plugin : désinstallez-le d'abord.`,
+      );
     stopProcess(id);
     state.plugins = state.plugins.filter((p) => p.id !== id);
     state.processes = state.processes.filter((p) => p.plugin !== id);
@@ -720,16 +771,35 @@ const handlers: Handlers = {
   },
   plugin_install: ({ id }) => installFromMockCatalog("plugin_install", id),
   plugin_update: ({ id }) => installFromMockCatalog("plugin_update", id),
-  plugin_call: ({ plugin, tool, args }) => {
+  plugin_call: ({ plugin, tool, args, caller }) => {
+    if (caller && caller !== plugin) {
+      const from = installed("plugin_call", caller);
+      if (!from.enabled) fail("plugin_call", `Le plugin « ${caller} » est désactivé.`);
+      if (!from.depends.includes(plugin))
+        fail(
+          "plugin_call",
+          `Le plugin « ${caller} » ne dépend pas de « ${plugin} » : appel refusé.`,
+        );
+    }
     if (!installed("plugin_call", plugin).enabled)
       fail("plugin_call", `Le plugin « ${plugin} » est désactivé.`);
-    if (plugin !== "exemple")
-      fail("plugin_call", `Le plugin « ${plugin} » n'a pas de serveur en mode mock.`);
     const result = (structured: unknown) => ({
       isError: false,
       structured,
       text: JSON.stringify(structured),
     });
+    // Gestion de projet : une lecture, pour les écrans des plugins qui en dépendent.
+    if (plugin === "gestion-projet" && tool === "issues_list")
+      return result({
+        issues: data.issues.map(({ number, title, status, version }) => ({
+          number,
+          title,
+          status,
+          version,
+        })),
+      });
+    if (plugin !== "exemple")
+      fail("plugin_call", `Le plugin « ${plugin} » n'a pas de serveur en mode mock.`);
     switch (tool) {
       case "compteur": {
         state.counter += Number(args?.pas ?? 1);

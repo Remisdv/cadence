@@ -8,6 +8,7 @@ import { buildThread } from "@/lib/domain/chat";
 import { startLog, type ToolRunLog } from "@/lib/domain/tools";
 import { activateRepo } from "@/lib/domain/repos";
 import { imageTooBig, toBase64 } from "@/lib/domain/pasted";
+import { useUiStore } from "@/stores/ui";
 import type {
   AppSettings,
   ActionRunInput,
@@ -234,6 +235,8 @@ export function useSetPluginEnabled() {
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
       call("plugins_set_enabled", { id, enabled }),
     onSuccess: patch,
+    // Refus du back (un plugin actif en dépend, dépendance désactivée…) : montré partout.
+    onError: (error) => useUiStore.getState().pushToast({ message: error.message, kind: "error" }),
   });
 }
 

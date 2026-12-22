@@ -37,12 +37,15 @@ import {
   catalogCards,
   catalogTools,
   categoryOrder,
+  dependencies,
+  dependsLabel,
   installedVersionNote,
   kitIcon,
   pendingSetup,
   pendingSetupLabel,
   pluginCategories,
   type CatalogCard,
+  type DependencyInfo,
   type PendingSetup,
 } from "@/lib/domain/plugins";
 import { subscribe } from "@/lib/ipc/events";
@@ -107,6 +110,8 @@ export default function CatalogView({ view }: ViewProps<"catalog">) {
           a.name.localeCompare(b.name, "fr"),
     );
   const current = cards.find((c) => c.id === selected) ?? shown[0] ?? null;
+  const depsOf = (card: CatalogCard) =>
+    dependencies(card.depends, catalog.data?.plugins ?? [], plugins.data ?? []);
   const installedCount = cards.filter((c) => c.installed).length;
   const updates = cards.filter((c) => c.entry?.updateAvailable).length;
 
@@ -296,6 +301,7 @@ export default function CatalogView({ view }: ViewProps<"catalog">) {
                 <PluginCardView
                   key={card.id}
                   card={card}
+                  deps={depsOf(card)}
                   selected={card.id === current?.id}
                   onSelect={() => setSelected(card.id)}
                 />
@@ -326,6 +332,7 @@ export default function CatalogView({ view }: ViewProps<"catalog">) {
           <PluginDetail
             key={current.id}
             card={current}
+            deps={depsOf(current)}
             fresh={fresh?.id === current.id}
             onInstalled={onInstalled}
           />
@@ -401,10 +408,12 @@ function StateBadges({ card }: { card: CatalogCard }) {
 
 function PluginCardView({
   card,
+  deps,
   selected,
   onSelect,
 }: {
   card: CatalogCard;
+  deps: DependencyInfo[];
   selected: boolean;
   onSelect: () => void;
 }) {
@@ -443,12 +452,23 @@ function PluginCardView({
       </span>
       <span className="flex w-full items-center gap-1.5">
         <StateBadges card={card} />
-        {card.services.includes("repos") && (
-          <span className="ml-auto inline-flex items-center gap-[5px] text-caption text-tx3">
-            <Icon name="github" size={13} />
-            Dépôts GitHub
-          </span>
-        )}
+        <span className="ml-auto flex min-w-0 items-center gap-3">
+          {deps.length > 0 && (
+            <span
+              className="inline-flex min-w-0 items-center gap-[5px] text-caption text-tx3"
+              title={dependsLabel(deps) ?? undefined}
+            >
+              <Icon name="link" size={13} />
+              <span className="truncate">{dependsLabel(deps)}</span>
+            </span>
+          )}
+          {card.services.includes("repos") && (
+            <span className="inline-flex shrink-0 items-center gap-[5px] text-caption text-tx3">
+              <Icon name="github" size={13} />
+              Dépôts GitHub
+            </span>
+          )}
+        </span>
       </span>
     </button>
   );
@@ -469,10 +489,12 @@ function useInstallProgress(id: string) {
 
 function PluginDetail({
   card,
+  deps,
   fresh,
   onInstalled,
 }: {
   card: CatalogCard;
+  deps: DependencyInfo[];
   /** Installé à l'instant : la fiche propose sa configuration. */
   fresh: boolean;
   onInstalled: (plugin: InstalledPluginView) => void;
@@ -637,6 +659,27 @@ function PluginDetail({
         <p className="text-body-sm leading-[1.6] text-tx2">{card.description}</p>
       )}
       {installed?.problem && <p className="text-caption text-amber">{installed.problem}</p>}
+
+      {deps.length > 0 && (
+        <DetailSection title="Dépendances">
+          <div className="mt-1 text-body-sm text-tx2">{dependsLabel(deps)}</div>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {deps.map((d) => (
+              <Badge key={d.id} tone={d.installed ? "green" : "muted"}>
+                <Icon name={d.installed ? "check" : "download"} size={12} />
+                {d.name}
+              </Badge>
+            ))}
+          </div>
+          {!installed && deps.some((d) => !d.installed) && (
+            <div className="mt-[7px] text-caption leading-[1.55] text-tx3">
+              {entry
+                ? "Installées d'abord depuis le catalogue, avec ce plugin."
+                : "À installer avant ce plugin."}
+            </div>
+          )}
+        </DetailSection>
+      )}
 
       {card.services.includes("repos") && (
         <DetailSection title="Services utilisés">

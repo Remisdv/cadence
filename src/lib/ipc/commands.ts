@@ -112,9 +112,17 @@ export interface Commands {
   /** Plugin du catalogue ; progression par `plugin://install`. */
   plugin_install: { args: { id: string }; result: InstalledPluginView };
   plugin_update: { args: { id: string }; result: InstalledPluginView };
-  /** Pont de l'iframe : outil du plugin (outils `ui` compris), nom sans préfixe. */
+  /**
+   * Pont de l'iframe : outil du plugin (outils `ui` compris), nom sans préfixe. `caller` : plugin
+   * dont l'interface appelle un outil d'une de ses dépendances (`depends`) ; refusé sinon.
+   */
   plugin_call: {
-    args: { plugin: string; tool: string; args: Record<string, unknown> | null };
+    args: {
+      plugin: string;
+      tool: string;
+      args: Record<string, unknown> | null;
+      caller?: string | null;
+    };
     result: PluginToolResult;
   };
   // Service Dépôts GitHub
