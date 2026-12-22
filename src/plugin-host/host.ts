@@ -7,6 +7,8 @@ import { call, isMockIpc } from "@/lib/ipc/transport";
 import { openExternal, pickPaths } from "@/lib/platform";
 import type { AiId, InstalledPluginView } from "@/lib/types";
 import { activateRepo, activeRepo } from "@/lib/domain/repos";
+import { queryClient } from "@/lib/query/client";
+import { keys } from "@/lib/query/keys";
 import { navigate } from "@/stores/navigation";
 import { useUiStore } from "@/stores/ui";
 import type { HostApi } from "./bridge";
@@ -65,6 +67,15 @@ export function shellTheme(): Record<string, string> {
 
 const storageKey = (plugin: string, key: string) => `cadence.plugin.${plugin}.${key}`;
 
+/** Plugins installés : le cache de la liste s'il a moins de 2 s, sinon relu. */
+async function installedPlugins() {
+  return queryClient.fetchQuery({
+    queryKey: keys.pluginsInstalled(),
+    queryFn: () => call("plugins_installed"),
+    staleTime: 2000,
+  });
+}
+
 /** Conversation d'un plugin ; celle d'un autre (ou absente) : erreur `not_found`. */
 async function conversationOf(plugin: string, conversation: string) {
   try {
@@ -84,7 +95,17 @@ export function hostApi(plugin: Pick<InstalledPluginView, "id" | "name">): HostA
   const id = plugin.id;
   return {
     call: (tool, args) => call("plugin_call", { plugin: id, tool, args }),
-    navigate: (view, params) => navigate({ id: "plugin", plugin: id, view, params }),
+    // Le back revérifie que `dep` est une dépendance déclarée de ce plugin.
+    callDependency: (dep, tool, args) =>
+      call("plugin_call", { plugin: dep, tool, args, caller: id }),
+    installedPlugin: async (other) => {
+      const found = (await installedPlugins()).find((p) => p.id === other);
+      return found
+        ? { id: found.id, name: found.name, enabled: found.enabled, depends: found.depends }
+        : null;
+    },
+    navigate: (view, params, plugin) =>
+      navigate({ id: "plugin", plugin: plugin ?? id, view, params }),
     notify: (message, kind) =>
       useUiStore.getState().pushToast({ message, kind, source: plugin.name }),
     openExternal: (url) => void openExternal(url),

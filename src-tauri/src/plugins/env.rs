@@ -290,7 +290,7 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, bytes).unwrap();
         }
-        crate::plugins::install::install_dev(&registry, &dev).unwrap();
+        crate::plugins::install::install_dev(&registry, &dev, &crate::plugins::depends::no_names).unwrap();
         let settings = PluginSettingsStore::new(root.join("config"));
         settings.write("journal", None, json!({ "rappel": true })).unwrap();
         let store = MemorySecrets::default();

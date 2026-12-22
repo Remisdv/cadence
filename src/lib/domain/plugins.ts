@@ -200,6 +200,8 @@ export interface CatalogCard {
   railIcon: string;
   official: boolean;
   services: InstalledPluginView["services"];
+  /** Plugins requis (`depends`) : ceux du manifeste installé, sinon ceux du catalogue. */
+  depends: string[];
   /** Entrée du catalogue, si le plugin y est. */
   entry: CatalogEntryView | null;
   /** Plugin installé, s'il l'est. */
@@ -222,6 +224,7 @@ export function catalogCards(
     railIcon: e.railIcon,
     official: e.official,
     services: e.services,
+    depends: installed.find((p) => p.id === e.id)?.depends ?? e.depends,
     entry: e,
     installed: installed.find((p) => p.id === e.id) ?? null,
   }));
@@ -238,11 +241,39 @@ export function catalogCards(
       railIcon: p.railIcon,
       official: false,
       services: p.services,
+      depends: p.depends,
       entry: null,
       installed: p,
     });
   }
   return cards;
+}
+
+/** Dépendance d'un plugin, nommée d'après les plugins installés ou le catalogue (l'id à défaut). */
+export interface DependencyInfo {
+  id: string;
+  name: string;
+  installed: boolean;
+}
+
+export function dependencies(
+  depends: string[],
+  entries: Pick<CatalogEntryView, "id" | "name">[],
+  installed: Pick<InstalledPluginView, "id" | "name">[],
+): DependencyInfo[] {
+  return depends.map((id) => {
+    const local = installed.find((p) => p.id === id);
+    return {
+      id,
+      name: local?.name ?? entries.find((e) => e.id === id)?.name ?? id,
+      installed: local !== undefined,
+    };
+  });
+}
+
+/** « Nécessite : Gestion de projet » ; `null` sans dépendance. */
+export function dependsLabel(deps: DependencyInfo[]): string | null {
+  return deps.length ? `Nécessite : ${deps.map((d) => d.name).join(", ")}` : null;
 }
 
 const sourceLabel: Record<InstalledPluginView["source"], string> = {

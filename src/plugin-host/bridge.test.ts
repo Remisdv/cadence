@@ -1,8 +1,24 @@
 import { describe, expect, it, vi } from "vitest";
 import { CommandError } from "@/lib/ipc/errors";
-import { createBridge, type HostApi } from "./bridge";
+import { createBridge, type HostApi, type InstalledInfo } from "./bridge";
 import type { Envelope } from "./protocol";
 import { reposChange } from "./published";
+
+/**
+ * Plugins installés : « exemple » dépend de Gestion de projet (activé), de Documents (désactivé)
+ * et de « revue » (pas installé) ; le Journal est installé mais n'est pas une dépendance.
+ */
+const installedList: InstalledInfo[] = [
+  {
+    id: "exemple",
+    name: "Exemple",
+    enabled: true,
+    depends: ["gestion-projet", "documents", "revue"],
+  },
+  { id: "gestion-projet", name: "Gestion de projet", enabled: true, depends: [] },
+  { id: "documents", name: "Documents", enabled: false, depends: [] },
+  { id: "journal", name: "Journal de bord", enabled: true, depends: [] },
+];
 
 function setup(overrides: Partial<HostApi> = {}) {
   const sent: Envelope[] = [];
@@ -10,6 +26,12 @@ function setup(overrides: Partial<HostApi> = {}) {
   const store = new Map<string, unknown>();
   const api: HostApi = {
     call: vi.fn(async () => ({ isError: false, structured: { valeur: 1 }, text: "" })),
+    callDependency: vi.fn(async () => ({
+      isError: false,
+      structured: { issues: [42] },
+      text: "",
+    })),
+    installedPlugin: vi.fn(async (id: string) => installedList.find((p) => p.id === id) ?? null),
     navigate: vi.fn(),
     notify: vi.fn(),
     openExternal: vi.fn(),
@@ -115,6 +137,123 @@ describe("pont de l'iframe", () => {
     });
     expect(await down.request("tools.call", { tool: "x" })).toMatchObject({
       error: { code: "unavailable", message: "arrêté" },
+    });
+  });
+
+  it("appelle les outils d'une dépendance déclarée, installée et activée", async () => {
+    const { request, api } = setup();
+    expect(
+      await request("tools.call", {
+        tool: "gestion-projet__issues_list",
+        args: { etat: "ouvert" },
+      }),
+    ).toMatchObject({ result: { issues: [42] } });
+    expect(api.callDependency).toHaveBeenCalledWith("gestion-projet", "issues_list", {
+      etat: "ouvert",
+    });
+    expect(api.call).not.toHaveBeenCalled();
+
+    // Préfixe non déclaré (même installé), le plugin lui-même, ou mal formé : refusé comme avant.
+    for (const tool of ["journal__notes", "exemple__compteur", "Gestion__x", "__x"])
+      expect(await request("tools.call", { tool })).toMatchObject({
+        error: {
+          code: "invalid_params",
+          message: "Un plugin n'appelle que ses propres outils : donnez le nom sans préfixe.",
+        },
+      });
+    expect(await request("tools.call", { tool: "gestion-projet__Issues" })).toMatchObject({
+      error: {
+        code: "invalid_params",
+        message: "« gestion-projet__Issues » n'est pas un nom d'outil.",
+      },
+    });
+    expect(await request("tools.call", { tool: "documents__page_read" })).toMatchObject({
+      error: { code: "unavailable", message: "Le plugin « Documents » est désactivé." },
+    });
+    expect(await request("tools.call", { tool: "revue__lancer" })).toMatchObject({
+      error: {
+        code: "unavailable",
+        message: "Ce plugin nécessite « revue » : installez-le d'abord.",
+      },
+    });
+    expect(api.callDependency).toHaveBeenCalledTimes(1);
+
+    const failing = setup({
+      callDependency: async () => ({ isError: true, structured: null, text: "Issue absente" }),
+    });
+    expect(
+      await failing.request("tools.call", { tool: "gestion-projet__issue_get" }),
+    ).toMatchObject({ error: { code: "tool_error", message: "Issue absente" } });
+    const refused = setup({
+      callDependency: async () => {
+        throw new CommandError("plugin_call", { kind: "validation", message: "appel refusé" });
+      },
+    });
+    expect(
+      await refused.request("tools.call", { tool: "gestion-projet__issue_get" }),
+    ).toMatchObject({ error: { code: "invalid_params", message: "appel refusé" } });
+  });
+
+  it("ouvre la vue d'un autre plugin installé (nav.go avec plugin)", async () => {
+    const { request, api } = setup();
+    expect(
+      await request("nav.go", { view: "issue", params: { number: 42 }, plugin: "gestion-projet" }),
+    ).toMatchObject({ result: null });
+    expect(api.navigate).toHaveBeenLastCalledWith("issue", { number: "42" }, "gestion-projet");
+    await request("nav.go", { view: "accueil", plugin: "exemple" });
+    expect(api.navigate).toHaveBeenLastCalledWith("accueil", {});
+    // Un plugin installé qui n'est pas une dépendance s'ouvre aussi.
+    await request("nav.go", { view: "jour", plugin: "journal" });
+    expect(api.navigate).toHaveBeenLastCalledWith("jour", {}, "journal");
+    expect(await request("nav.go", { view: "x", plugin: "inconnu" })).toMatchObject({
+      error: { code: "not_found", message: "Le plugin « inconnu » n'est pas installé." },
+    });
+    expect(await request("nav.go", { view: "x", plugin: "documents" })).toMatchObject({
+      error: { code: "unavailable" },
+    });
+    expect(await request("nav.go", { view: "x", plugin: 3 })).toMatchObject({
+      error: { code: "invalid_params" },
+    });
+    expect(api.navigate).toHaveBeenCalledTimes(3);
+  });
+
+  it("dépendances et navigation dans la variante du SDK publié", async () => {
+    const { bridge, sent, frame, api } = setup();
+    const ask = async (id: string, method: string, params: unknown) => {
+      await bridge.handle({
+        source: frame,
+        data: { channel: "cadence", api: 1, kind: "request", id, method, params },
+      });
+      return sent.find((m) => (m as unknown as { id?: string }).id === id) as unknown;
+    };
+    expect(
+      await ask("t1", "tool.call", { tool: "gestion-projet__issues_list", args: { n: 1 } }),
+    ).toMatchObject({ ok: true, result: { structuredContent: { issues: [42] }, isError: false } });
+    expect(api.callDependency).toHaveBeenCalledWith("gestion-projet", "issues_list", { n: 1 });
+    expect(await ask("t2", "tool.call", { tool: "journal__notes" })).toMatchObject({
+      ok: false,
+      error: {
+        code: "invalid_params",
+        message: "« journal__notes » n'est pas un outil de ce plugin.",
+      },
+    });
+    expect(await ask("t3", "tool.call", { tool: "documents__page_read" })).toMatchObject({
+      ok: false,
+      error: { code: "unavailable" },
+    });
+    expect(
+      await ask("n1", "navigate", {
+        view: "issue",
+        params: { number: 7 },
+        plugin: "gestion-projet",
+      }),
+    ).toMatchObject({ ok: true, result: null });
+    expect(api.navigate).toHaveBeenLastCalledWith("issue", { number: "7" }, "gestion-projet");
+    await ask("n2", "navigate", { view: "accueil" });
+    expect(api.navigate).toHaveBeenLastCalledWith("accueil", {});
+    expect(await ask("n3", "navigate", { view: "x", plugin: "inconnu" })).toMatchObject({
+      ok: false,
+      error: { code: "not_found" },
     });
   });
 

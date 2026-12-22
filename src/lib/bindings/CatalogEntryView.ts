@@ -21,7 +21,11 @@ railIcon: string,
 /**
  * Publié par le mainteneur du dépôt.
  */
-official: boolean, services: Array<PluginService>, views: Array<CatalogViewInfo>, actions: Array<CatalogActionInfo>, tools: Array<string>, minCadence: string | null, 
+official: boolean, services: Array<PluginService>, views: Array<CatalogViewInfo>, actions: Array<CatalogActionInfo>, tools: Array<string>, 
+/**
+ * Plugins requis (ids), installés d'abord depuis le catalogue s'ils manquent.
+ */
+depends: Array<string>, minCadence: string | null, 
 /**
  * Nom du fichier de l'archive (dernier segment de l'URL).
  */

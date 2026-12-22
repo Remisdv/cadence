@@ -6,13 +6,14 @@
  * - réponses `{ id, ok: true, result }` ou `{ id, ok: false, error }` ;
  * - événements `{ topic, data }` : `event` (backend), `run`, `route`, `theme`, `repos`,
  *   `conversations` ;
- * - méthodes `tool.call` (résultat MCP brut), `action.run`, `repos.*`, `tools.*`, `navigate`,
+ * - méthodes `tool.call` (résultat MCP brut ; `<dep>__<outil>` pour une dépendance déclarée),
+ *   `action.run`, `repos.*`, `tools.*`, `navigate` (`plugin` facultatif : vue d'un autre plugin),
  *   `notify`, `openExternal`, `pickFiles`, `settings.*`, `secrets.*`, `conversations.*`.
  *
  * Le pont (`bridge.ts`) répond dans la variante de la requête reçue ; ce module ne fait que
  * traduire, sans DOM ni IPC (tout passe par `HostApi`).
  */
-import { pastedImages, type HostApi, type NotifyKind } from "./bridge";
+import { callTool, navigateTo, pastedImages, type HostApi, type NotifyKind } from "./bridge";
 import { conversationHandlers } from "./conversations";
 import { BridgeError, type HelloResult, type SdkError } from "./protocol";
 
@@ -105,7 +106,6 @@ function text(params: Record<string, unknown>, key: string): string {
   return value;
 }
 
-const TOOL_NAME = /^[a-z0-9_]{1,40}$/;
 const REPO = /^[\w.-]+\/[\w.-]+$/;
 
 /** Dépôt suivi tel que le SDK publié le décrit. */
@@ -144,11 +144,13 @@ export function publishedHandlers(
     },
     "tool.call": async (params) => {
       const tool = text(params, "tool");
-      if (tool.includes("__") || !TOOL_NAME.test(tool))
-        throw new BridgeError("invalid_params", `« ${tool} » n'est pas un outil de ce plugin.`);
-      const result = await api.call(
+      // `<dep>__<outil>` : outil d'une dépendance déclarée (`depends`), sinon refusé.
+      const result = await callTool(
+        api,
+        hello().plugin.id,
         tool,
         Object.keys(object(params.args)).length ? object(params.args) : null,
+        () => new BridgeError("invalid_params", `« ${tool} » n'est pas un outil de ce plugin.`),
       );
       // Résultat MCP brut : le SDK publié fait lui-même structuredContent / texte / erreur.
       return {
@@ -170,14 +172,8 @@ export function publishedHandlers(
       );
       return { runId };
     },
-    navigate: (params) => {
-      const raw = object(params.params);
-      api.navigate(
-        text(params, "view"),
-        Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, String(v)])),
-      );
-      return null;
-    },
+    // `{ view, params, plugin? }` : avec `plugin`, la vue d'un autre plugin installé.
+    navigate: (params) => navigateTo(api, hello().plugin.id, params),
     notify: (params) => {
       const kinds: NotifyKind[] = ["info", "success", "warning", "error"];
       api.notify(

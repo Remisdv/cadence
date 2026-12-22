@@ -19,6 +19,10 @@ export type InstalledPluginView = { id: string, name: string, version: string, d
  */
 railIcon: string, views: Array<PluginViewInfo>, secrets: Array<PluginSecretInfo>, services: Array<PluginService>, 
 /**
+ * Plugins requis (`depends`) : son interface peut appeler leurs outils et ouvrir leurs vues.
+ */
+depends: Array<string>, 
+/**
  * Étapes `[[setup]]`, montrées par l'onboarding après les services.
  */
 setup: Array<PluginSetupStep>, 

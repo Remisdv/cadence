@@ -11,7 +11,7 @@
 //!
 //! Champs reconnus en plus de ceux du plan (tous facultatifs, à valider au contrat) :
 //! `category`, `color`, `icon` (icône du kit), `official`, `services`, `views`, `actions`,
-//! `tools` — de quoi remplir la fiche d'un plugin sans le télécharger.
+//! `tools`, `depends` — de quoi remplir la fiche d'un plugin sans le télécharger.
 
 use std::{
     fs,
@@ -54,6 +54,13 @@ fn api_one() -> u32 {
     1
 }
 
+impl RawCatalog {
+    /// Nom d'un plugin du catalogue.
+    pub fn name_of(&self, id: &str) -> Option<String> {
+        self.plugins.iter().find(|e| e.id == id).map(|e| e.name.clone())
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct RawEntry {
     pub id: String,
@@ -88,6 +95,9 @@ pub struct RawEntry {
     /// Outils de la machine (`[[requires]]` des manifestes, écrit par `scripts/catalog.ts`).
     #[serde(default)]
     pub requires: Vec<RawRequire>,
+    /// Plugins à installer avant celui-ci (`depends` du manifeste) ; absent = aucun.
+    #[serde(default)]
+    pub depends: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -158,6 +168,8 @@ pub struct CatalogEntryView {
     pub views: Vec<CatalogViewInfo>,
     pub actions: Vec<CatalogActionInfo>,
     pub tools: Vec<String>,
+    /// Plugins requis (ids), installés d'abord depuis le catalogue s'ils manquent.
+    pub depends: Vec<String>,
     pub min_cadence: Option<String>,
     /// Nom du fichier de l'archive (dernier segment de l'URL).
     pub archive: String,
@@ -277,6 +289,7 @@ pub fn entry_view(raw: &RawEntry, registry: &PluginRegistry) -> CatalogEntryView
             })
             .collect(),
         tools: raw.tools.clone(),
+        depends: raw.depends.iter().filter(|d| manifest::is_plugin_id(d) && **d != raw.id).cloned().collect(),
         min_cadence: raw.min_cadence.clone(),
         archive: raw.url.rsplit('/').next().unwrap_or_default().to_string(),
         compatible: incompatibility.is_none(),
@@ -339,6 +352,11 @@ impl Catalog {
 
     fn body_path(&self) -> PathBuf {
         self.cache_dir.join("catalog.json")
+    }
+
+    /// Dernier catalogue reçu de `url`, sans réseau (noms des dépendances dans les messages).
+    pub fn cached_catalog(&self, url: &str) -> Option<RawCatalog> {
+        self.cached(url).map(|(_, catalog)| catalog)
     }
 
     fn cached(&self, url: &str) -> Option<(CacheMeta, RawCatalog)> {
@@ -507,9 +525,10 @@ impl Catalog {
         let zip = registry.root().join(".tmp").join(format!("{}-{}.zip", entry.id, entry.version));
         self.download_archive(&entry, &zip, &mut progress).await?;
         let sha = expected_sha256(&entry).map(str::to_string);
+        let names = catalog.clone();
         let prepared = tokio::task::spawn_blocking({
             let (registry, zip) = (registry.clone(), zip.clone());
-            move || install::prepare_zip(&registry, &zip, sha.as_deref(), &mut progress)
+            move || install::prepare_zip(&registry, &zip, sha.as_deref(), &|id| names.name_of(id), &mut progress)
         })
         .await
         .map_err(|e| AppError::Internal(format!("installation interrompue ({e})")))?;
@@ -583,6 +602,22 @@ mod tests {
         future.api = Some(2);
         assert!(!entry_view(&future, &registry).compatible);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reads_plugin_dependencies() {
+        let registry = PluginRegistry::load(crate::app_settings::temp_dir("catalog-depends"), "0.3.0");
+        assert!(entry_view(&entry("journal", "1.0.0"), &registry).depends.is_empty(), "absent : aucune");
+        let raw: RawCatalog = serde_json::from_value(serde_json::json!({ "plugins": [
+            { "id": "gestion-projet", "name": "Gestion de projet", "version": "0.14.0", "url": "https://x/g.zip" },
+            { "id": "developpement", "name": "Développement", "version": "0.1.0", "url": "https://x/d.zip",
+              "depends": ["gestion-projet", "Invalide", "developpement"] },
+        ]}))
+        .unwrap();
+        let dev = entry_view(&raw.plugins[1], &registry);
+        assert_eq!(dev.depends, ["gestion-projet"], "ids invalides et auto-dépendance écartés");
+        assert_eq!(raw.name_of("gestion-projet").as_deref(), Some("Gestion de projet"));
+        assert_eq!(raw.name_of("absent"), None);
     }
 
     #[test]

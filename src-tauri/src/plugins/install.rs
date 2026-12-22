@@ -23,6 +23,7 @@ use ts_rs::TS;
 use zip::ZipArchive;
 
 use super::{
+    depends::{self, NameOf},
     manifest::{self, Manifest},
     registry::{InstalledEntry, PluginRegistry, PluginSource},
 };
@@ -182,20 +183,23 @@ fn root_prefix<R: Read + io::Seek>(archive: &ZipArchive<R>) -> AppResult<String>
 }
 
 /// Vérifie, extrait et valide une archive locale. `expected_sha256` vient du catalogue (ou de
-/// l'utilisateur) ; un fichier `<archive>.sha256` voisin est comparé lui aussi.
+/// l'utilisateur) ; un fichier `<archive>.sha256` voisin est comparé lui aussi. Les dépendances
+/// du manifeste (`depends`) doivent être installées ; `names` nomme celles qui manquent.
 pub fn prepare_zip(
     registry: &PluginRegistry,
     zip_path: &Path,
     expected_sha256: Option<&str>,
+    names: NameOf,
     progress: &mut dyn FnMut(PluginInstallEvent),
 ) -> AppResult<Prepared> {
-    prepare_zip_limited(registry, zip_path, expected_sha256, progress, MAX_EXTRACTED_BYTES)
+    prepare_zip_limited(registry, zip_path, expected_sha256, names, progress, MAX_EXTRACTED_BYTES)
 }
 
 fn prepare_zip_limited(
     registry: &PluginRegistry,
     zip_path: &Path,
     expected_sha256: Option<&str>,
+    names: NameOf,
     progress: &mut dyn FnMut(PluginInstallEvent),
     max_bytes: u64,
 ) -> AppResult<Prepared> {
@@ -217,6 +221,7 @@ fn prepare_zip_limited(
     if !prefix.is_empty() && prefix.trim_end_matches('/') != id {
         return Err(invalid(format!("Archive refusée : le dossier « {} » ne porte pas l'id « {id} ».", prefix.trim_end_matches('/'))));
     }
+    depends::check_installed(registry, &parsed, names)?;
 
     progress(PluginInstallEvent::new(&id, InstallPhase::Verifying, 0, 0));
     let actual = sha256_file(zip_path, |read, total| progress(PluginInstallEvent::new(&id, InstallPhase::Verifying, read, total)))?;
@@ -369,8 +374,9 @@ impl Prepared {
 }
 
 /// Inscrit un dossier local non zippé comme plugin de développement (il n'est jamais copié ni
-/// supprimé par Cadence). Le dossier doit porter l'id du plugin.
-pub fn install_dev(registry: &PluginRegistry, dir: &Path) -> AppResult<String> {
+/// supprimé par Cadence). Le dossier doit porter l'id du plugin, et ses dépendances être
+/// installées (`names` nomme celles qui manquent).
+pub fn install_dev(registry: &PluginRegistry, dir: &Path, names: NameOf) -> AppResult<String> {
     let dir = std::path::absolute(dir)?;
     if !dir.is_dir() {
         return Err(invalid(format!("« {} » n'est pas un dossier.", dir.display())));
@@ -380,6 +386,7 @@ pub fn install_dev(registry: &PluginRegistry, dir: &Path) -> AppResult<String> {
     if folder != m.id {
         return Err(invalid(format!("Le dossier « {folder} » doit porter l'id du plugin (« {} »).", m.id)));
     }
+    depends::check_installed(registry, &m, names)?;
     let existing = registry.entry(&m.id).ok();
     registry.put(
         &m.id,
@@ -396,9 +403,11 @@ pub fn install_dev(registry: &PluginRegistry, dir: &Path) -> AppResult<String> {
 
 /// Supprime les fichiers d'un plugin installé (jamais le dossier d'un plugin de dev) et son
 /// entrée du registre ; avec `secrets`, supprime aussi ses secrets du trousseau. Ses réglages
-/// et ses données (`plugins-data/<id>/`) restent. Le serveur doit être arrêté avant.
+/// et ses données (`plugins-data/<id>/`) restent. Le serveur doit être arrêté avant. Refusé si
+/// un autre plugin installé en dépend.
 pub fn uninstall(registry: &PluginRegistry, id: &str, secrets: Option<&dyn SecretStore>) -> AppResult<()> {
     let entry = registry.entry(id)?;
+    depends::check_uninstall(registry, id)?;
     if let Some(store) = secrets
         && let Ok(m) = registry.manifest(id)
     {
@@ -465,7 +474,7 @@ pub(crate) mod tests {
 
     fn install(registry: &PluginRegistry, zip: &Path, sha: Option<&str>) -> AppResult<String> {
         let mut events = Vec::new();
-        let prepared = prepare_zip(registry, zip, sha, &mut |e| events.push(e))?;
+        let prepared = prepare_zip(registry, zip, sha, &depends::no_names, &mut |e| events.push(e))?;
         assert!(events.iter().any(|e| e.phase == InstallPhase::Extracting));
         let id = prepared.id.clone();
         prepared.commit(registry)?;
@@ -586,9 +595,9 @@ pub(crate) mod tests {
         }
         zip.finish().unwrap();
         assert!(fs::metadata(&zip_path).unwrap().len() < 64 * 1024);
-        let err = prepare_zip_limited(&registry, &zip_path, None, &mut |_| {}, 64 * 1024).unwrap_err();
+        let err = prepare_zip_limited(&registry, &zip_path, None, &depends::no_names, &mut |_| {}, 64 * 1024).unwrap_err();
         assert!(err.to_string().contains("500 Mo"), "{err}");
-        assert!(prepare_zip_limited(&registry, &zip_path, None, &mut |_| {}, 256 * 1024).is_ok());
+        assert!(prepare_zip_limited(&registry, &zip_path, None, &depends::no_names, &mut |_| {}, 256 * 1024).is_ok());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -602,7 +611,7 @@ pub(crate) mod tests {
             plugin_files("journal", "0.1.0").into_iter().filter(|(n, _)| !n.starts_with("bin/") || n.contains(current)).collect();
         let zip = root.join("journal-0.1.0.zip");
         write_zip(&zip, "", &files);
-        let prepared = prepare_zip(&registry, &zip, None, &mut |_| {}).unwrap();
+        let prepared = prepare_zip(&registry, &zip, None, &depends::no_names, &mut |_| {}).unwrap();
         // Un seul avertissement, lisible (R08) : la machine nommée, les autres systèmes listés.
         let missing: Vec<&String> = prepared.warnings.iter().filter(|w| w.contains("Binaire du serveur absent")).collect();
         assert_eq!(missing.len(), 1, "{:?}", prepared.warnings);
@@ -617,7 +626,7 @@ pub(crate) mod tests {
         // Archive complète : aucun avertissement.
         let full = root.join("journal-0.2.0.zip");
         write_zip(&full, "", &plugin_files("journal", "0.2.0"));
-        assert!(prepare_zip(&registry, &full, None, &mut |_| {}).unwrap().warnings.is_empty());
+        assert!(prepare_zip(&registry, &full, None, &depends::no_names, &mut |_| {}).unwrap().warnings.is_empty());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -630,7 +639,7 @@ pub(crate) mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, bytes).unwrap();
         }
-        assert_eq!(install_dev(&registry, &dev).unwrap(), "journal");
+        assert_eq!(install_dev(&registry, &dev, &depends::no_names).unwrap(), "journal");
         let entry = registry.entry("journal").unwrap();
         assert_eq!(entry.source, PluginSource::Dev);
         assert_eq!(registry.plugin_dir("journal", &entry), std::path::absolute(&dev).unwrap());
@@ -640,8 +649,57 @@ pub(crate) mod tests {
 
         let renamed = root.join("src").join("autre-nom");
         fs::rename(&dev, &renamed).unwrap();
-        assert!(install_dev(&registry, &renamed).unwrap_err().to_string().contains("porter l'id"));
-        assert!(install_dev(&registry, &root.join("absent")).is_err());
+        assert!(install_dev(&registry, &renamed, &depends::no_names).unwrap_err().to_string().contains("porter l'id"));
+        assert!(install_dev(&registry, &root.join("absent"), &depends::no_names).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Fichiers d'un plugin qui dépend de `depends`.
+    fn plugin_files_with_depends(id: &str, version: &str, depends: &str) -> Vec<(String, Vec<u8>)> {
+        let mut files = plugin_files(id, version);
+        let text = manifest_text(id, version).replacen("category = ", &format!("depends = [\"{depends}\"]\ncategory = "), 1);
+        files[0].1 = text.into_bytes();
+        files
+    }
+
+    #[test]
+    fn requires_dependencies_for_archives_and_dev_folders() {
+        let (root, registry) = setup("plugin-install-depends");
+        let zip = root.join("developpement-0.1.0.zip");
+        write_zip(&zip, "", &plugin_files_with_depends("developpement", "0.1.0", "gestion-projet"));
+        let names = |id: &str| (id == "gestion-projet").then(|| "Gestion de projet".to_string());
+        let err = prepare_zip(&registry, &zip, None, &names, &mut |_| {}).unwrap_err().to_string();
+        assert_eq!(err, "Ce plugin nécessite « Gestion de projet » : installez-le d'abord.");
+        assert!(prepare_zip(&registry, &zip, None, &depends::no_names, &mut |_| {}).unwrap_err().to_string().contains("« gestion-projet »"));
+
+        let dev = root.join("src").join("developpement");
+        for (name, bytes) in plugin_files_with_depends("developpement", "0.1.0", "gestion-projet") {
+            let path = dev.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+        assert!(install_dev(&registry, &dev, &names).unwrap_err().to_string().contains("« Gestion de projet »"));
+
+        // La dépendance installée, l'archive passe ; une mise à jour aussi.
+        let dep = root.join("gestion-projet-0.1.0.zip");
+        write_zip(&dep, "", &plugin_files("gestion-projet", "0.1.0"));
+        install(&registry, &dep, None).unwrap();
+        install(&registry, &zip, None).unwrap();
+        let update = root.join("developpement-0.2.0.zip");
+        write_zip(&update, "", &plugin_files_with_depends("developpement", "0.2.0", "gestion-projet"));
+        install(&registry, &update, None).unwrap();
+        assert_eq!(registry.entry("developpement").unwrap().version, "0.2.0");
+        let update_dep = root.join("gestion-projet-0.2.0.zip");
+        write_zip(&update_dep, "", &plugin_files("gestion-projet", "0.2.0"));
+        install(&registry, &update_dep, None).unwrap();
+        assert_eq!(registry.entry("gestion-projet").unwrap().version, "0.2.0", "mise à jour d'une dépendance");
+
+        // Désinstaller la dépendance est refusé tant que le dépendant est là.
+        let err = uninstall(&registry, "gestion-projet", None).unwrap_err().to_string();
+        assert_eq!(err, "« Plugin developpement » dépend de ce plugin : désinstallez-le d'abord.");
+        assert!(registry.entry("gestion-projet").is_ok() && registry.root().join("gestion-projet").exists());
+        uninstall(&registry, "developpement", None).unwrap();
+        uninstall(&registry, "gestion-projet", None).unwrap();
         let _ = fs::remove_dir_all(&root);
     }
 

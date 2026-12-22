@@ -21,6 +21,7 @@ function plugin(patch: Partial<InstalledPluginView>): InstalledPluginView {
     views: [],
     secrets: [],
     services: [],
+    depends: [],
     setup: [],
     actions: [],
     skills: [],

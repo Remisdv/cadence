@@ -93,6 +93,8 @@ pub struct InstalledPluginView {
     pub views: Vec<PluginViewInfo>,
     pub secrets: Vec<PluginSecretInfo>,
     pub services: Vec<PluginService>,
+    /// Plugins requis (`depends`) : son interface peut appeler leurs outils et ouvrir leurs vues.
+    pub depends: Vec<String>,
     /// Étapes `[[setup]]`, montrées par l'onboarding après les services.
     pub setup: Vec<PluginSetupStep>,
     /// Boutons `[[actions]]` (IA réaffectable par action dans les réglages).
@@ -266,6 +268,7 @@ impl PluginRegistry {
                     views: m.views,
                     secrets: m.secrets,
                     services: m.services,
+                    depends: m.depends,
                     setup: m.setup,
                     actions: m.actions,
                     skills: m.skills,
@@ -288,6 +291,7 @@ impl PluginRegistry {
                 views: vec![],
                 secrets: vec![],
                 services: vec![],
+                depends: vec![],
                 setup: vec![],
                 actions: vec![],
                 skills: vec![],

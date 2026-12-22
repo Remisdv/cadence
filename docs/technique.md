@@ -315,4 +315,14 @@ texte ou un nouveau rayon se déclare aussi dans `src/lib/cn.ts` pour que `cn()`
   message (`[Compte rendu du sous-chat « … » (id) : état]`) dès que l'orchestrateur est libre.
   Interface : arbre dans la colonne, puce « Orchestrateur », cartes « Délégué » et comptes rendus
   dans le fil, tableau « Sous-agents » (accords remontés, cartes, totaux), sous-chat ouvert à côté.
+- **Dépendances entre plugins** (`src-tauri/src/plugins/depends.rs`) : `depends = ["gestion-projet"]`
+  dans `plugin.toml` (ids de plugin, sans doublon ni lui-même), `depends` facultatif dans
+  `catalog.json`. Depuis le catalogue, les dépendances manquantes s'installent d'abord
+  (récursivement, cycle refusé, dépendance absente du catalogue refusée) ; une archive ou un
+  dossier de dev est refusé tant qu'une dépendance manque (« Ce plugin nécessite « … » :
+  installez-le d'abord. »). Désinstaller un plugin dont un autre dépend est refusé, le
+  désactiver aussi tant que le dépendant est actif. L'iframe d'un plugin appelle les outils
+  d'une dépendance déclarée, installée et activée par `<dep>__<outil>` (`plugin_call` avec
+  `caller`, revérifié côté Rust) et ouvre la vue d'un autre plugin installé (`nav.go` /
+  `navigate` avec `plugin`). Le catalogue affiche « Nécessite : … ».
 - **À venir** : le mode hors-ligne complet et le quota (1.0.0).

@@ -18,6 +18,7 @@ use crate::{
     events,
     plugins::{
         catalog::{self, CatalogView},
+        depends,
         install::{self, InstallPhase, PluginInstallEvent},
         process::PluginProcessView,
         registry::{InstalledPluginView, PluginSource},
@@ -57,6 +58,8 @@ pub fn plugins_installed(state: State<'_, AppState>) -> Vec<InstalledPluginView>
 /// serveur est arrêté et ne redémarre plus.
 #[tauri::command]
 pub async fn plugins_set_enabled(state: State<'_, AppState>, id: String, enabled: bool) -> AppResult<InstalledPluginView> {
+    // Un plugin actif qui en dépend empêche de le désactiver ; une dépendance désactivée, de l'activer.
+    depends::check_enabled(&state.plugins, &id, enabled)?;
     state.plugins.set_enabled(&id, enabled)?;
     if !enabled {
         state.plugin_host.stop(&id).await;
@@ -145,6 +148,12 @@ pub async fn plugin_secret_delete(state: State<'_, AppState>, plugin: String, se
     Ok(())
 }
 
+/// Noms des plugins du dernier catalogue reçu (sans réseau), pour nommer une dépendance absente.
+fn catalog_names(state: &AppState) -> impl Fn(&str) -> Option<String> + Send + 'static {
+    let cached = state.catalog.cached_catalog(&catalog_url(state));
+    move |id| cached.as_ref().and_then(|c| c.name_of(id))
+}
+
 fn interrupted(err: tauri::Error) -> AppError {
     AppError::Internal(format!("installation interrompue ({err})"))
 }
@@ -161,8 +170,9 @@ pub async fn plugin_install_zip(
 ) -> AppResult<InstalledPluginView> {
     let registry = state.plugins.clone();
     let progress = app.clone();
+    let names = catalog_names(&state);
     let prepared = tauri::async_runtime::spawn_blocking(move || {
-        install::prepare_zip(&registry, Path::new(&path), sha256.as_deref(), &mut |event| {
+        install::prepare_zip(&registry, Path::new(&path), sha256.as_deref(), &names, &mut |event| {
             events::emit(&progress, events::PLUGIN_INSTALL, event)
         })
     })
@@ -185,7 +195,7 @@ pub async fn plugin_install_zip(
 /// les préférences (`devPlugins`).
 #[tauri::command]
 pub async fn plugin_install_dev(state: State<'_, AppState>, path: String) -> AppResult<InstalledPluginView> {
-    let id = install::install_dev(&state.plugins, Path::new(&path))?;
+    let id = install::install_dev(&state.plugins, Path::new(&path), &catalog_names(&state))?;
     state.plugin_host.stop(&id).await;
     let dir = state.plugins.plugin_dir(&id, &state.plugins.entry(&id)?).to_string_lossy().into_owned();
     state.settings.update(|s| {
@@ -198,10 +208,12 @@ pub async fn plugin_install_dev(state: State<'_, AppState>, path: String) -> App
 }
 
 /// Désinstalle un plugin : serveur arrêté, fichiers supprimés (jamais le dossier d'un plugin
-/// de dev), secrets supprimés si demandé. Réglages et données restent.
+/// de dev), secrets supprimés si demandé. Réglages et données restent. Refusé si un autre
+/// plugin installé en dépend.
 #[tauri::command]
 pub async fn plugin_uninstall(state: State<'_, AppState>, id: String, delete_secrets: bool) -> AppResult<()> {
     let entry = state.plugins.entry(&id)?;
+    depends::check_uninstall(&state.plugins, &id)?;
     state.plugin_host.stop(&id).await;
     install::uninstall(&state.plugins, &id, delete_secrets.then_some(state.secrets.as_ref()))?;
     if entry.source == PluginSource::Dev {
@@ -239,14 +251,19 @@ pub struct PluginToolResult {
 }
 
 /// Appelle un outil du plugin pour son interface (outils `ui` compris). Le nom est celui du
-/// serveur, sans préfixe : l'iframe ne peut viser que son propre plugin.
+/// serveur, sans préfixe. `caller` : plugin dont l'interface appelle, quand il vise une de ses
+/// dépendances (`<dep>__<outil>` côté iframe) ; refusé si `plugin` n'est pas dans ses `depends`.
 #[tauri::command]
 pub async fn plugin_call(
     state: State<'_, AppState>,
     plugin: String,
     tool: String,
     args: Option<Value>,
+    caller: Option<String>,
 ) -> AppResult<PluginToolResult> {
+    if let Some(caller) = caller.as_deref() {
+        depends::check_call(&state.plugins, caller, &plugin)?;
+    }
     if !state.plugins.entry(&plugin)?.enabled {
         return Err(AppError::Validation(format!("Le plugin « {plugin} » est désactivé.")));
     }
@@ -289,15 +306,40 @@ pub async fn plugin_install(app: AppHandle, state: State<'_, AppState>, id: Stri
 }
 
 /// Installation (ou mise à jour) depuis le catalogue, aussi utilisée par les mises à jour
-/// automatiques.
+/// automatiques. Les dépendances manquantes (`depends`) sont installées d'abord, depuis le
+/// catalogue elles aussi.
 pub async fn install_from_catalog(app: &AppHandle, state: &AppState, id: &str) -> AppResult<InstalledPluginView> {
-    let id = id.to_string();
     let url = catalog_url(state);
     let fetched = state.catalog.get(&url, false).await?;
+    let plan = depends::install_plan(&fetched.catalog, &state.plugins, id)?;
+    let mut warnings = Vec::new();
+    for step in &plan {
+        let installed = install_one(app, state, &fetched.catalog, step).await;
+        let installed = match installed {
+            Ok(view) => view,
+            Err(err) if step != id => {
+                let name = fetched.catalog.name_of(step).unwrap_or_else(|| step.clone());
+                return Err(AppError::Validation(format!("Dépendance « {name} » non installée : {err}")));
+            }
+            Err(err) => return Err(err),
+        };
+        warnings.extend(installed.install_warnings);
+    }
+    Ok(InstalledPluginView { install_warnings: warnings, ..view(state, id)? })
+}
+
+/// Un plugin du catalogue, sans ses dépendances.
+async fn install_one(
+    app: &AppHandle,
+    state: &AppState,
+    catalog: &catalog::RawCatalog,
+    id: &str,
+) -> AppResult<InstalledPluginView> {
+    let id = id.to_string();
     let progress = app.clone();
     let prepared = state
         .catalog
-        .prepare_install(state.plugins.clone(), &fetched.catalog, &id, move |event| {
+        .prepare_install(state.plugins.clone(), catalog, &id, move |event| {
             events::emit(&progress, events::PLUGIN_INSTALL, event)
         })
         .await?;
